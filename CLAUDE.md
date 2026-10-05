@@ -18,15 +18,18 @@ python mira_webcam.py                      # webcam 0
 python mira_webcam.py --camera 1           # outra webcam
 python mira_webcam.py --fonte video.mp4    # arquivo ou rtsp://... (CFTV)
 python mira_webcam.py --conf 0.5 --imgsz 480 --janela 45 --modelo mira_ppe.pt
+python mira_webcam.py --modelo-maos mira_maos.pt   # também luvas e óculos (2º modelo)
 ```
 
 Na janela do vídeo: `Q` sai, `S` salva foto em `registros/`, `F` alterna tela cheia (abre em tela cheia). Não há testes, lint nem build. `--fonte video.mp4` é a forma de testar sem câmera.
 
 ## Arquitetura
 
-Duas partes ligadas pelo arquivo de pesos `mira_ppe.pt` (versionado no repo):
+Duas partes ligadas pelos arquivos de pesos `mira_ppe.pt` e `mira_maos.pt` (versionados no repo):
 
-1. **Treino** — `MIRA_treino_colab.ipynb`, roda no Google Colab (GPU T4). Baixa o dataset Construction Site Safety (Roboflow, CC BY 4.0), remapeia os ids originais para 5 classes (`MAPA = {0: 0, 2: 1, 7: 2, 4: 3, 5: 4}`), treina YOLO26n (Ultralytics, 50 épocas, 640px) e baixa o `best.pt` como `mira_ppe.pt`.
+1. **Treino** — notebooks que rodam no Google Colab (GPU T4), treinam YOLO26n (Ultralytics, 50 épocas, 640px) e baixam o `best.pt`:
+   - `MIRA_treino_colab.ipynb` → `mira_ppe.pt`: dataset Construction Site Safety (Roboflow, CC BY 4.0), ids originais remapeados para 5 classes (`MAPA = {0: 0, 2: 1, 7: 2, 4: 3, 5: 4}`).
+   - `MIRA_treino_maos_colab.ipynb` → `mira_maos.pt`: dataset SH17 (Kaggle via `kagglehub`, **CC BY-NC-SA 4.0, não comercial**), 4 classes (`MAPA = {9: 0, 11: 1, 8: 2, 3: 3}`), fotos reduzidas para no máximo 1280px antes do treino. É um modelo separado porque cada dataset não anota as classes do outro (misturar ensinaria que elas são fundo).
 
 2. **Execução** — `mira_webcam.py`, script único:
    - `abrir_fonte()`: OpenCV; no Windows usa `CAP_DSHOW` para webcam (abre mais rápido), 848x480 (16:9, preenche a tela cheia) a 30 FPS. Não voltar para 1280x720: no DirectShow essa resolução só sai em YUY2 a 10 FPS (MJPG é ignorado).
@@ -39,9 +42,13 @@ Duas partes ligadas pelo arquivo de pesos `mira_ppe.pt` (versionado no repo):
 
 ### Contrato de classes
 
-Os ids das classes são fixos e compartilhados entre o notebook (`NOMES`) e o script (`CAPACETE, SEM_CAPACETE, COLETE, SEM_COLETE, PESSOA = 0..4`). Mudar classes no treino exige atualizar as constantes, `COR_CLASSE` e `NOME_TELA` em `mira_webcam.py`.
+Os ids das classes são fixos e compartilhados entre cada notebook (`NOMES`) e o script:
+- `mira_ppe.pt`: `CAPACETE, SEM_CAPACETE, COLETE, SEM_COLETE, PESSOA = 0..4`.
+- `mira_maos.pt` (`luvas, maos, oculos, rosto` = 0..3 no notebook): no script viram `LUVAS, MAOS, OCULOS, ROSTO = 5..8`, porque `Verificador.detectar` soma `DESLOCAMENTO_MAOS = 5` às classes desse modelo.
 
-Um EPI conta como faltando se a classe positiva não aparecer **ou** se a negativa (`sem_capacete`/`sem_colete`) aparecer dentro da pessoa.
+Mudar classes no treino exige atualizar as constantes, `COR_CLASSE` e `NOME_TELA` em `mira_webcam.py`.
+
+Um EPI conta como faltando se a classe positiva não aparecer **ou** se a negativa (`sem_capacete`/`sem_colete`/`maos`) aparecer dentro da pessoa. Óculos não tem classe negativa: falta se `oculos` não aparecer. Luvas e óculos só são verificados com `--modelo-maos`; sem ele o script roda só o `mira_ppe.pt`. `rosto` não é desenhado e serve para o caso "pessoa muito perto" (conta como EPI em `avaliar_frame`).
 
 ## Observações
 
