@@ -27,6 +27,7 @@ Na primeira execução o modelo é convertido para OpenVINO (pasta `mira_ppe_ope
 python mira_webcam.py --camera 1          # outra webcam
 python mira_webcam.py --conf 0.5          # menos falso alarme
 python mira_webcam.py --fonte rtsp://...  # câmera CFTV ou vídeo
+python mira_webcam.py --modelo-maos mira_maos.pt  # também exige luvas e óculos
 ```
 
 ## Registros
@@ -37,8 +38,11 @@ python mira_webcam.py --fonte rtsp://...  # câmera CFTV ou vídeo
 
 Abrir `MIRA_treino_colab.ipynb` no Google Colab, usar GPU T4 e executar tudo. Gera um novo `mira_ppe.pt`.
 
+Luvas e óculos: mesmo processo com `MIRA_treino_maos_colab.ipynb` (~2 h, pode pedir conta grátis no Kaggle; instruções no notebook). Gera o `mira_maos.pt`.
+
 ## Limitações
 
 - Treinado com fotos de obra tiradas de longe. De perto pode errar mais
 - YOLO26 é AGPL-3.0: ok pra POC, produto comercial precisa de licença
 - Dataset: Construction Site Safety (Roboflow), CC BY 4.0
+- Dataset de luvas e óculos: SH17 (Kaggle), CC BY-NC-SA 4.0: uso não comercial

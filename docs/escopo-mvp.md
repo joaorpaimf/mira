@@ -47,7 +47,7 @@ Decidido em 03–04/10/2026. Referência para os planos (Fase 1) de cada etapa.
 
 - **Um programa só, com dois modos** (`totem` e `obra`), que compartilham o detector, a avaliação, o registro e o envio.
 - Detector: **YOLO26 (Ultralytics) por enquanto**.
-- Retreino juntando o dataset atual (Construction Site Safety) com o **SH17** (luvas e óculos). Luva conta como faltando se aparece mão sem luva; óculos, se aparece rosto sem óculos.
+- Luvas e óculos: **segundo modelo** (`mira_maos.pt`) treinado só com o **SH17**; o modelo atual de capacete e colete não muda. Não se juntam os datasets porque cada um não anota as classes do outro. Luva conta como faltando se não aparece luva ou se aparece mão sem luva; óculos, se não aparecem óculos na pessoa.
 - O retreino roda no Google Colab, executado pelo usuário; o resultado volta como `mira_ppe.pt`.
 
 ## Etapas (cada uma com sua Fase 1)
@@ -62,5 +62,5 @@ Se o prazo apertar, sai primeiro o envio ao portal (fica só o arquivo local). O
 ## Fora do escopo agora
 
 - Bot de WhatsApp.
-- Troca do detector por alternativa de licença permissiva e o documento comparando licenças (YOLO26 é AGPL-3.0). Fica para depois da apresentação.
+- Troca do detector por alternativa de licença permissiva e o documento comparando licenças (YOLO26 é AGPL-3.0; o SH17 é CC BY-NC-SA 4.0, não comercial). Fica para depois da apresentação.
 - Identificação de operários na obra.
