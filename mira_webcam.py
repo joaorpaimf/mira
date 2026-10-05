@@ -1,11 +1,12 @@
 """
 MIRA - Modelo de Inspecao e Resposta Autonoma
-MVP: verificacao de EPI (capacete + colete) pela webcam.
+MVP: verificacao de EPI (capacete + colete; luvas + oculos com --modelo-maos) pela webcam.
 
 Uso:
     python mira_webcam.py                 # webcam padrao
     python mira_webcam.py --camera 1      # outra camera
     python mira_webcam.py --fonte video.mp4
+    python mira_webcam.py --modelo-maos mira_maos.pt   # tambem luvas e oculos
 
 Teclas:  Q = sair   |   S = salvar foto do frame atual   |   F = tela cheia
 """
@@ -26,6 +27,10 @@ from ultralytics import YOLO
 
 # Classes do modelo treinado
 CAPACETE, SEM_CAPACETE, COLETE, SEM_COLETE, PESSOA = 0, 1, 2, 3, 4
+# Classes do modelo de maos/rosto (mira_maos.pt): ids 0..3 dele somados a
+# DESLOCAMENTO_MAOS, para nao colidir com as de cima
+DESLOCAMENTO_MAOS = 5
+LUVAS, MAOS, OCULOS, ROSTO = 5, 6, 7, 8
 
 # Cores (BGR)
 VERDE = (60, 180, 75)
@@ -41,6 +46,10 @@ COR_CLASSE = {
     SEM_CAPACETE: VERMELHO,
     SEM_COLETE: VERMELHO,
     PESSOA: CINZA,
+    LUVAS: VERDE,
+    OCULOS: VERDE,
+    MAOS: VERMELHO,
+    ROSTO: CINZA,
 }
 NOME_TELA = {
     CAPACETE: "capacete",
@@ -48,6 +57,10 @@ NOME_TELA = {
     SEM_CAPACETE: "SEM capacete",
     SEM_COLETE: "SEM colete",
     PESSOA: "pessoa",
+    LUVAS: "luva",
+    OCULOS: "oculos",
+    MAOS: "mao SEM luva",
+    ROSTO: "rosto",
 }
 
 TITULO = "MIRA - Verificacao de EPI"
@@ -65,12 +78,13 @@ def dentro(ponto, caixa, folga=0.1):
             caixa[1] - folga * h <= y <= caixa[3] + folga * h)
 
 
-def avaliar_frame(deteccoes):
+def avaliar_frame(deteccoes, verificar_maos=False):
     """
     Recebe lista de (classe, conf, caixa) e decide o status do frame.
+    Com verificar_maos, exige tambem luvas e oculos.
     Retorna (status, faltando, pessoas)
       status: "OK", "NAO_CONFORME" ou "SEM_PESSOA"
-      faltando: set com "capacete"/"colete"
+      faltando: set com "capacete"/"colete" (e "luvas"/"oculos")
       pessoas: lista de (caixa, ok, faltando) para desenhar
     """
     pessoas = [d for d in deteccoes if d[0] == PESSOA]
@@ -93,6 +107,12 @@ def avaliar_frame(deteccoes):
             faltando.add("capacete")
         if COLETE not in tem or SEM_COLETE in tem:
             faltando.add("colete")
+        if verificar_maos:
+            if LUVAS not in tem or MAOS in tem:
+                faltando.add("luvas")
+            # Oculos nao tem classe negativa: falta se nao aparecer
+            if OCULOS not in tem:
+                faltando.add("oculos")
         resultado.append((caixa, not faltando, faltando))
         faltando_geral |= faltando
 
@@ -114,7 +134,7 @@ def desenhar_painel(frame, status, faltando, fps, fps_ia):
     h, w = frame.shape[:2]
     if status == "OK":
         cor, texto = VERDE, "LIBERADO"
-        detalhe = "Capacete e colete OK"
+        detalhe = "EPI completo"
     elif status == "NAO_CONFORME":
         cor, texto = VERMELHO, "BLOQUEADO"
         detalhe = "Falta: " + ", ".join(sorted(faltando))
@@ -235,8 +255,9 @@ def aquecer(modelo, imgsz):
 class Verificador:
     """Roda o modelo num frame e estabiliza o status com os ultimos frames."""
 
-    def __init__(self, modelo, conf, imgsz, janela):
+    def __init__(self, modelo, conf, imgsz, janela, modelo_maos=None):
         self.modelo = modelo
+        self.modelo_maos = modelo_maos
         self.conf = conf
         self.imgsz = imgsz
         self.registro = Registro()
@@ -244,13 +265,18 @@ class Verificador:
         self.status_confirmado = "SEM_PESSOA"
         self.faltando_confirmado = set()
 
+    def detectar(self, modelo, frame, deslocamento=0):
+        res = modelo.predict(frame, conf=self.conf, imgsz=self.imgsz, verbose=False)[0]
+        return [(int(c) + deslocamento, float(p), b.tolist()) for c, p, b in
+                zip(res.boxes.cls, res.boxes.conf, res.boxes.xyxy)]
+
     def processar(self, frame):
         """Retorna (deteccoes, pessoas, painel, faltando_confirmado)."""
-        res = self.modelo.predict(frame, conf=self.conf, imgsz=self.imgsz, verbose=False)[0]
-        deteccoes = [(int(c), float(p), b.tolist()) for c, p, b in
-                     zip(res.boxes.cls, res.boxes.conf, res.boxes.xyxy)]
+        deteccoes = self.detectar(self.modelo, frame)
+        if self.modelo_maos is not None:
+            deteccoes += self.detectar(self.modelo_maos, frame, DESLOCAMENTO_MAOS)
 
-        status, faltando, pessoas = avaliar_frame(deteccoes)
+        status, faltando, pessoas = avaliar_frame(deteccoes, self.modelo_maos is not None)
         historico = self.historico
         historico.append((status, frozenset(faltando)))
 
@@ -321,7 +347,7 @@ class InferenciaEmThread:
 
 def desenhar_deteccoes(frame, deteccoes, pessoas):
     for c, p, b in deteccoes:
-        if c != PESSOA:
+        if c not in (PESSOA, ROSTO):
             desenhar_caixa(frame, b, COR_CLASSE[c], f"{NOME_TELA[c]} {p:.0%}")
     for caixa, ok_p, falt in pessoas:
         if caixa is not None:
@@ -333,6 +359,8 @@ def desenhar_deteccoes(frame, deteccoes, pessoas):
 def main():
     ap = argparse.ArgumentParser(description="MIRA - MVP de verificacao de EPI")
     ap.add_argument("--modelo", default="mira_ppe.pt", help="arquivo do modelo")
+    ap.add_argument("--modelo-maos", default=None,
+                    help="modelo de luvas e oculos (ex.: mira_maos.pt); sem ele verifica so capacete e colete")
     ap.add_argument("--camera", default="0", help="indice da webcam (0, 1, ...)")
     ap.add_argument("--fonte", default=None, help="video ou stream (ex.: RTSP de CFTV)")
     ap.add_argument("--conf", type=float, default=0.35, help="confianca minima")
@@ -343,13 +371,14 @@ def main():
     args = ap.parse_args()
 
     modelo = carregar_modelo(args.modelo, args.imgsz)
+    modelo_maos = carregar_modelo(args.modelo_maos, args.imgsz) if args.modelo_maos else None
     fonte = args.fonte or args.camera
     cap = abrir_fonte(fonte)
     if not cap.isOpened():
         print("Nao consegui abrir a camera/fonte. Tente --camera 1")
         return
 
-    verificador = Verificador(modelo, args.conf, args.imgsz, args.janela)
+    verificador = Verificador(modelo, args.conf, args.imgsz, args.janela, modelo_maos)
     # Arquivo de video roda frame a frame (senao a leitura dispara e pula
     # quase todos os frames). Webcam e RTSP usam a thread de inferencia.
     inferencia = None if os.path.isfile(fonte) else InferenciaEmThread(verificador)
