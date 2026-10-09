@@ -1,6 +1,6 @@
 # MIRA | MVP de verificação de EPI
 
-Detecta **capacete** e **colete** pela webcam e mostra LIBERADO ou BLOQUEADO.
+Detecta **capacete** e **colete** pela webcam e mostra CONFORME ou NÃO CONFORME.
 
 ## Arquitetura
 
