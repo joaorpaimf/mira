@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Visão geral
 
-MIRA (Modelo de Inspeção e Resposta Autônoma) é um MVP (evoluído da POC `mira-poc`) que verifica EPI (capacete + colete) pela webcam e mostra LIBERADO/BLOQUEADO. Código, comentários, nomes de variáveis e textos da interface estão em português — manter assim. Os comentários do `mira_webcam.py` são escritos sem acento (ASCII); o README e o notebook usam acentos.
+MIRA (Modelo de Inspeção e Resposta Autônoma) é um MVP (evoluído da POC `mira-poc`) que verifica EPI (capacete + colete) pela webcam e mostra CONFORME/NÃO CONFORME. Código, comentários, nomes de variáveis e textos da interface estão em português — manter assim. Os comentários do `mira_webcam.py` são escritos sem acento (ASCII); o README e o notebook usam acentos.
 
 ## Comandos
 
@@ -36,7 +36,7 @@ Duas partes ligadas pelos arquivos de pesos `mira_ppe.pt` e `mira_maos.pt` (vers
    - `carregar_modelo()`: se `--modelo` é `.pt`, exporta uma vez para `<nome>_openvino_model/` (fora do git) e usa essa pasta; reexporta se o `imgsz` do `metadata.yaml` for diferente de `--imgsz`. No CPU o OpenVINO faz a inferência em ~20 ms, contra ~95 ms do PyTorch. `aquecer()` roda a 1ª inferência (que compila o modelo e leva ~10 s) antes de abrir a câmera.
    - Webcam/RTSP: `InferenciaEmThread` roda o `Verificador` numa thread, sempre no frame mais recente. O loop principal lê, desenha o último resultado e exibe na velocidade da câmera. Arquivo de vídeo (`os.path.isfile`) roda sequencial, frame a frame. O painel mostra `FPS | IA`.
    - `Verificador.processar()`: `modelo.predict()` → lista de `(classe, conf, caixa_xyxy)`, depois avaliação e estabilização abaixo.
-   - `avaliar_frame()`: associa cada EPI à pessoa cujo box contém o centro do EPI (com folga de 10%, `dentro()`). Se nenhuma `pessoa` for detectada mas houver EPIs, trata o frame inteiro como uma pessoa (caso de pessoa muito perto da câmera na portaria). Retorna `OK`, `NAO_CONFORME` ou `SEM_PESSOA`.
+   - `avaliar_frame()`: associa cada EPI à pessoa cujo box contém o centro do EPI (com folga de 10%, `dentro()`). Se nenhuma `pessoa` for detectada mas houver EPIs, trata o frame inteiro como uma pessoa (caso da câmera de perto, com a pessoa muito próxima). Retorna `OK`, `NAO_CONFORME` ou `SEM_PESSOA`.
    - Estabilização: `deque` com os últimos `--janela` frames; o status confirmado só muda quando o histórico está cheio e ≥70% dos frames concordam. A janela conta frames *inferidos*; o padrão 45 ≈ 1,5 s a 30 FPS. O painel mostra `VERIFICANDO` enquanto há detecção mas nada confirmado.
    - `Registro`: a cada mudança de status confirmado (exceto `SEM_PESSOA`) grava linha em `registros/verificacoes.csv` e, se `NAO_CONFORME`, salva foto em `registros/fotos/`.
 
