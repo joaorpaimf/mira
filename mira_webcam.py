@@ -7,11 +7,13 @@ Uso:
     python mira_webcam.py --camera 1      # outra camera
     python mira_webcam.py --fonte video.mp4
     python mira_webcam.py --modelo-maos mira_maos.pt   # tambem luvas e oculos
+    python mira_webcam.py --drone         # DJI Neo via MediaMTX (ver docs/drone-neo.md)
 
 Teclas:  Q = sair   |   S = salvar foto do frame atual   |   F = tela cheia
 """
 import argparse
 import csv
+import ctypes
 import os
 import platform
 import shutil
@@ -65,6 +67,9 @@ NOME_TELA = {
 
 TITULO = "MIRA - Verificacao de EPI"
 
+# Modo drone: o DJI Fly publica RTMP no MediaMTX, que entrega RTSP aqui
+FONTE_DRONE = "rtsp://127.0.0.1:8554/neo"
+
 
 def centro(b):
     return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
@@ -78,10 +83,12 @@ def dentro(ponto, caixa, folga=0.1):
             caixa[1] - folga * h <= y <= caixa[3] + folga * h)
 
 
-def avaliar_frame(deteccoes, verificar_maos=False):
+def avaliar_frame(deteccoes, verificar_maos=False, frame_inteiro=True):
     """
     Recebe lista de (classe, conf, caixa) e decide o status do frame.
     Com verificar_maos, exige tambem luvas e oculos.
+    Com frame_inteiro=False (drone), sem nenhuma pessoa detectada o
+    resultado e SEM_PESSOA, mesmo com EPIs soltos.
     Retorna (status, faltando, pessoas)
       status: "OK", "NAO_CONFORME" ou "SEM_PESSOA"
       faltando: set com "capacete"/"colete" (e "luvas"/"oculos")
@@ -92,9 +99,10 @@ def avaliar_frame(deteccoes, verificar_maos=False):
 
     # Na portaria a pessoa costuma ficar muito perto da camera e o
     # modelo pode nao achar a "pessoa" inteira. Nesse caso, avaliamos
-    # o frame todo como se fosse uma pessoa so.
+    # o frame todo como se fosse uma pessoa so. No drone (vista aerea,
+    # varias pessoas) isso misturaria EPIs de pessoas diferentes.
     if not pessoas:
-        if not epis:
+        if not epis or not frame_inteiro:
             return "SEM_PESSOA", set(), []
         pessoas = [(PESSOA, 1.0, None)]
 
@@ -130,7 +138,7 @@ def desenhar_caixa(frame, caixa, cor, texto, espessura=2):
                 0.55, BRANCO, 1, cv2.LINE_AA)
 
 
-def desenhar_painel(frame, status, faltando, fps, fps_ia):
+def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verificacao de EPI"):
     h, w = frame.shape[:2]
     if status == "OK":
         cor, texto = VERDE, "LIBERADO"
@@ -141,13 +149,19 @@ def desenhar_painel(frame, status, faltando, fps, fps_ia):
     elif status == "VERIFICANDO":
         cor, texto = AMARELO, "VERIFICANDO..."
         detalhe = "Fique parado de frente para a camera"
+    elif status == "SEM_SINAL":
+        cor, texto = AMARELO, "SEM SINAL"
+        detalhe = "Reconectando a camera..."
+    elif status == "AGUARDANDO_DRONE":
+        cor, texto = CINZA, "AGUARDANDO DRONE"
+        detalhe = "Inicie a transmissao RTMP no DJI Fly"
     else:
         cor, texto = CINZA, "AGUARDANDO"
         detalhe = "Posicione-se em frente a camera"
 
     # Barra superior com a marca
     cv2.rectangle(frame, (0, 0), (w, 36), AZUL_MARINHO, -1)
-    cv2.putText(frame, "MIRA | Verificacao de EPI", (12, 25),
+    cv2.putText(frame, titulo, (12, 25),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, BRANCO, 2, cv2.LINE_AA)
     # FPS da tela e FPS do modelo (IA), que pode ser menor
     cv2.putText(frame, f"{fps:4.1f} FPS | IA {fps_ia:4.1f}", (w - 200, 25),
@@ -212,11 +226,62 @@ def abrir_fonte(fonte):
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 848)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
         cap.set(cv2.CAP_PROP_FPS, 30)
-    else:
+    elif os.path.isfile(fonte):
         cap = cv2.VideoCapture(fonte)
+    else:
+        # Fonte de rede (RTSP do CFTV ou do drone): TCP e sem buffer na
+        # abertura. No Windows o plugin FFmpeg do OpenCV le o ambiente pelo
+        # msvcrt.dll, que nao enxerga o os.environ do Python; grava nos dois.
+        opcoes = "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay"
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = opcoes
+        if platform.system() == "Windows":
+            ctypes.cdll.msvcrt._putenv(("OPENCV_FFMPEG_CAPTURE_OPTIONS=" + opcoes).encode())
+        # Sem os limites, rede caida trava a abertura/leitura por ~30 s
+        cap = cv2.VideoCapture(fonte, cv2.CAP_FFMPEG,
+                               [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000,
+                                cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000])
+        # O BUFFERSIZE nao vale no FFmpeg: le numa thread e fica so com o
+        # frame mais recente, senao o atraso acumula (ver LeitorEmThread)
+        return LeitorEmThread(cap) if cap.isOpened() else cap
     # Nao acumula frames atrasados no buffer
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     return cap
+
+
+def aguardar_fonte(fonte, status, titulo, tela_cheia, inferencia):
+    """
+    Tela de espera quando nao ha video (camera caiu ou drone ainda sem
+    transmitir). Tenta abrir a fonte a cada 3 s; Q sai e F alterna tela cheia.
+    Retorna (cap, tela_cheia); cap e None se apertou Q.
+    """
+    preto = np.zeros((480, 848, 3), np.uint8)
+    proxima = time.time() + 3
+    while True:
+        tela = preto.copy()
+        desenhar_painel(tela, status, set(), 0.0, 0.0, titulo)
+        try:
+            _, _, largura, altura = cv2.getWindowImageRect(TITULO)
+        except cv2.error:
+            largura = altura = 0  # janela fechada no X; o imshow recria
+        cv2.imshow(TITULO, encaixar_na_tela(tela, largura, altura))
+        tecla = cv2.waitKey(100) & 0xFF
+        if tecla == ord("q"):
+            return None, tela_cheia
+        if tecla == ord("f"):
+            tela_cheia = not tela_cheia
+            modo = cv2.WINDOW_FULLSCREEN if tela_cheia else cv2.WINDOW_NORMAL
+            cv2.setWindowProperty(TITULO, cv2.WND_PROP_FULLSCREEN, modo)
+        if time.time() >= proxima:
+            cap = abrir_fonte(fonte)
+            if cap.isOpened() and cap.read()[0]:
+                msg = "Drone conectado" if status == "AGUARDANDO_DRONE" else "Camera reconectada"
+                print(f"[{datetime.now():%H:%M:%S}] {msg}")
+                # Comeca do zero: nada do que foi visto antes da queda vale agora
+                if inferencia:
+                    inferencia.zerar()
+                return cap, tela_cheia
+            cap.release()
+            proxima = time.time() + 3
 
 
 def carregar_modelo(caminho, imgsz):
@@ -255,13 +320,21 @@ def aquecer(modelo, imgsz):
 class Verificador:
     """Roda o modelo num frame e estabiliza o status com os ultimos frames."""
 
-    def __init__(self, modelo, conf, imgsz, janela, modelo_maos=None):
+    def __init__(self, modelo, conf, imgsz, janela, modelo_maos=None,
+                 pasta="registros", frame_inteiro=True):
         self.modelo = modelo
         self.modelo_maos = modelo_maos
         self.conf = conf
         self.imgsz = imgsz
-        self.registro = Registro()
+        self.frame_inteiro = frame_inteiro
+        self.registro = Registro(pasta)
         self.historico = deque(maxlen=janela)
+        self.status_confirmado = "SEM_PESSOA"
+        self.faltando_confirmado = set()
+
+    def zerar(self):
+        """Esquece os frames anteriores (usado ao reconectar a camera)."""
+        self.historico.clear()
         self.status_confirmado = "SEM_PESSOA"
         self.faltando_confirmado = set()
 
@@ -276,7 +349,8 @@ class Verificador:
         if self.modelo_maos is not None:
             deteccoes += self.detectar(self.modelo_maos, frame, DESLOCAMENTO_MAOS)
 
-        status, faltando, pessoas = avaliar_frame(deteccoes, self.modelo_maos is not None)
+        status, faltando, pessoas = avaliar_frame(deteccoes, self.modelo_maos is not None,
+                                                  self.frame_inteiro)
         historico = self.historico
         historico.append((status, frozenset(faltando)))
 
@@ -294,6 +368,51 @@ class Verificador:
         if status != "SEM_PESSOA" and self.status_confirmado == "SEM_PESSOA":
             painel = "VERIFICANDO"
         return deteccoes, pessoas, painel, self.faltando_confirmado
+
+
+class LeitorEmThread:
+    """
+    Le a fonte de rede numa thread, no ritmo do stream, e guarda so o frame
+    mais recente. Se o loop principal ficar mais lento que o stream (CPU
+    ocupada, janela em segundo plano), os frames velhos sao descartados em
+    vez de acumular atraso na fila do FFmpeg/MediaMTX. Mesmo contrato do
+    cv2.VideoCapture para o resto do script (read, isOpened, release).
+    """
+
+    def __init__(self, cap):
+        self.cap = cap
+        self.lock = threading.Lock()
+        self.novo_frame = threading.Event()
+        self.ok, self.frame = True, None
+        self.rodando = True
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def _loop(self):
+        while self.rodando:
+            ok, frame = self.cap.read()
+            with self.lock:
+                self.ok, self.frame = ok, frame
+                self.novo_frame.set()
+            if not ok:
+                break
+
+    def read(self):
+        """Espera um frame que ainda nao foi entregue (ou a falha da leitura)."""
+        self.novo_frame.wait()
+        with self.lock:
+            if self.ok:
+                self.novo_frame.clear()
+            return self.ok, self.frame
+
+    def isOpened(self):
+        return self.cap.isOpened()
+
+    def release(self):
+        # Espera a leitura em andamento (ate o timeout de 5 s) antes de soltar
+        self.rodando = False
+        self.thread.join()
+        self.cap.release()
 
 
 class InferenciaEmThread:
@@ -327,6 +446,15 @@ class InferenciaEmThread:
         self.rodando = False
         self.novo_frame.set()
         self.thread.join()
+
+    def zerar(self):
+        """Chamado ao reconectar. A thread esta parada (sem frame novo ha
+        pelo menos 3 s), entao nao ha inferencia antiga em andamento."""
+        with self.lock:
+            self.frame = None
+            self.resultado = ([], [], "SEM_PESSOA", set())
+            self.fps = 0.0
+        self.verificador.zerar()
 
     def _loop(self):
         t_ant = time.time()
@@ -363,6 +491,8 @@ def main():
                     help="modelo de luvas e oculos (ex.: mira_maos.pt); sem ele verifica so capacete e colete")
     ap.add_argument("--camera", default="0", help="indice da webcam (0, 1, ...)")
     ap.add_argument("--fonte", default=None, help="video ou stream (ex.: RTSP de CFTV)")
+    ap.add_argument("--drone", action="store_true",
+                    help="video do DJI Neo via MediaMTX (ver docs/drone-neo.md)")
     ap.add_argument("--conf", type=float, default=0.35, help="confianca minima")
     ap.add_argument("--imgsz", type=int, default=480,
                     help="tamanho da imagem no modelo (menor = mais rapido)")
@@ -372,16 +502,20 @@ def main():
 
     modelo = carregar_modelo(args.modelo, args.imgsz)
     modelo_maos = carregar_modelo(args.modelo_maos, args.imgsz) if args.modelo_maos else None
-    fonte = args.fonte or args.camera
+    fonte = args.fonte or (FONTE_DRONE if args.drone else args.camera)
     cap = abrir_fonte(fonte)
-    if not cap.isOpened():
+    # No drone o MIRA costuma ser ligado antes da live: espera em vez de sair
+    if not cap.isOpened() and not args.drone:
         print("Nao consegui abrir a camera/fonte. Tente --camera 1")
         return
 
-    verificador = Verificador(modelo, args.conf, args.imgsz, args.janela, modelo_maos)
+    pasta = os.path.join("registros", "drone") if args.drone else "registros"
+    verificador = Verificador(modelo, args.conf, args.imgsz, args.janela, modelo_maos,
+                              pasta, frame_inteiro=not args.drone)
     # Arquivo de video roda frame a frame (senao a leitura dispara e pula
     # quase todos os frames). Webcam e RTSP usam a thread de inferencia.
     inferencia = None if os.path.isfile(fonte) else InferenciaEmThread(verificador)
+    titulo = "MIRA | Drone" if args.drone else "MIRA | Verificacao de EPI"
     fps, t_ant = 0.0, time.time()
 
     cv2.namedWindow(TITULO, cv2.WINDOW_NORMAL)
@@ -389,10 +523,19 @@ def main():
     tela_cheia = True
 
     print("MIRA rodando. Q para sair, S para salvar foto, F tela cheia.")
-    while True:
+    if not cap.isOpened():
+        cap.release()
+        cap, tela_cheia = aguardar_fonte(fonte, "AGUARDANDO_DRONE", titulo, tela_cheia, inferencia)
+    while cap is not None:
         ok, frame = cap.read()
         if not ok:
-            break
+            if not inferencia:
+                break  # fim do arquivo de video
+            # Webcam/RTSP caiu: mostra SEM SINAL e reconecta em vez de fechar
+            cap.release()
+            print(f"[{datetime.now():%H:%M:%S}] Sem sinal, reconectando...")
+            cap, tela_cheia = aguardar_fonte(fonte, "SEM_SINAL", titulo, tela_cheia, inferencia)
+            continue
 
         if inferencia:
             inferencia.enviar(frame.copy())
@@ -405,7 +548,7 @@ def main():
         agora = time.time()
         fps = 0.9 * fps + 0.1 * (1 / max(agora - t_ant, 1e-6))
         t_ant = agora
-        desenhar_painel(frame, painel, faltando, fps, fps_ia if inferencia else fps)
+        desenhar_painel(frame, painel, faltando, fps, fps_ia if inferencia else fps, titulo)
 
         try:
             _, _, largura, altura = cv2.getWindowImageRect(TITULO)
@@ -426,7 +569,8 @@ def main():
 
     if inferencia:
         inferencia.parar()
-    cap.release()
+    if cap is not None:
+        cap.release()
     cv2.destroyAllWindows()
 
 
