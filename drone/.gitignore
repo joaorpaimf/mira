@@ -1,0 +1,8 @@
+# Arquivos do zip do MediaMTX (baixar do release oficial, ver docs/drone-neo.md)
+/mediamtx.exe
+/mediamtx.yml
+/LICENSE
+/mediamtx_*.zip
+# Gerados pelo MediaMTX ao iniciar (certificado e chave privada)
+/auto.crt
+/auto.key

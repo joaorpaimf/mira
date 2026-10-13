@@ -1,48 +1,477 @@
-# MIRA | MVP de verificação de EPI
+# MIRA | Verificação de EPI por câmera
 
-Detecta **capacete** e **colete** pela webcam e mostra LIBERADO ou BLOQUEADO.
+O MIRA (Modelo de Inspeção e Resposta Autônoma) olha uma câmera, detecta pessoas e verifica se estão com **capacete** e **colete**. Na tela aparece **LIBERADO** (verde) ou **BLOQUEADO** (vermelho), com o que está faltando. Cada verificação fica registrada em planilha, e as não conformidades ganham foto.
 
-## Arquitetura
+Tudo roda **localmente no notebook**, sem internet: a internet só é necessária para instalar e para retreinar o modelo.
+
+Fontes de vídeo aceitas:
+
+| Fonte | Comando |
+|---|---|
+| Webcam do notebook ou USB | `python mira_webcam.py` |
+| Arquivo de vídeo | `python mira_webcam.py --fonte video.mp4` |
+| Câmera de segurança (RTSP) | `python mira_webcam.py --fonte rtsp://...` |
+| Drone DJI Neo | `python mira_webcam.py --drone ...` (seção 6) |
+
+---
+
+## Sumário
+
+1. [O que vem no pacote](#1-o-que-vem-no-pacote)
+2. [Requisitos](#2-requisitos)
+3. [Instalação em outro computador](#3-instalação-em-outro-computador)
+4. [Como usar](#4-como-usar)
+5. [Registros (planilha e fotos)](#5-registros-planilha-e-fotos)
+6. [Drone DJI Neo](#6-drone-dji-neo)
+7. [Como o sistema funciona](#7-como-o-sistema-funciona)
+8. [Retreinar e adicionar novos EPIs (ex.: bota)](#8-retreinar-e-adicionar-novos-epis-ex-bota)
+9. [Solução de problemas](#9-solução-de-problemas)
+10. [Limitações e licenças](#10-limitações-e-licenças)
+
+---
+
+## 1. O que vem no pacote
+
+```
+mira/
+├── mira_webcam.py                 # o programa (script único)
+├── mira_ppe.pt                    # modelo treinado: capacete, colete e pessoa
+├── requirements.txt               # pacotes Python
+├── MIRA_treino_colab.ipynb        # treino do mira_ppe.pt (Google Colab)
+├── MIRA_treino_maos_colab.ipynb   # treino do mira_maos.pt (luvas, óculos), opcional
+├── drone/
+│   ├── iniciar_servidor.sh        # liga o servidor de vídeo (drone com controle RC-N3)
+│   ├── simular_drone.sh           # simula o drone com um vídeo, para testes
+│   └── .gitignore
+├── docs/
+│   ├── drone-neo.md               # detalhes do caminho por RTMP (drone com controle)
+│   ├── escopo-mvp.md              # escopo e decisões do MVP
+│   ├── arquitetura.png            # diagrama
+│   └── arquitetura.excalidraw     # fonte editável do diagrama (excalidraw.com)
+├── .claude/plans/                 # planos de mudanças já feitas (histórico)
+├── CLAUDE.md                      # instruções para o Claude Code neste projeto
+└── LICENSE
+```
+
+**Não vêm no pacote** (são gerados ou baixados no seu computador):
+
+| Item | Por quê | Como obter |
+|---|---|---|
+| `venv/` | ambiente Python, específico de cada máquina | seção 3 |
+| `mira_ppe_openvino_model/` | versão otimizada do modelo | criada sozinha na 1ª execução (~1 min) |
+| `registros/` | planilha e fotos das verificações | criada sozinha ao usar |
+| `mira_maos.pt` | modelo de luvas e óculos, ainda não treinado | notebook `MIRA_treino_maos_colab.ipynb` (seção 8) |
+| `drone/mediamtx.exe` | servidor de vídeo, 57 MB | só para drone com controle RC-N3 (seção 6) |
+
+---
+
+## 2. Requisitos
+
+- **Windows 10 ou 11**, 64 bits. Testado no Windows 11.
+- **Python 3.12 ou 3.13**, 64 bits. Testado com 3.13.
+- ~**3 GB** livres em disco (os pacotes incluem o PyTorch).
+- Uma **webcam**. A embutida do notebook serve para testar.
+- Internet só durante a instalação.
+- Não precisa de placa de vídeo: o modelo roda no processador via OpenVINO.
+
+Para usar com o **drone DJI Neo**, também:
+- celular **Android** e cabo USB;
+- programas **scrcpy** e **OBS Studio** (instalação na seção 6).
+
+---
+
+## 3. Instalação em outro computador
+
+Os comandos abaixo são para o **PowerShell** (Iniciar → digite "PowerShell"). Não precisa abrir como administrador.
+
+### 3.1 Extrair o pacote
+
+Extraia o zip numa pasta **sem acentos nem espaços** no caminho, por exemplo `C:\mira`. Daqui em diante o guia usa `C:\mira`.
+
+### 3.2 Instalar o Python (se ainda não tiver)
+
+```
+winget install --id Python.Python.3.13 -e --source winget
+```
+
+**Feche e abra o PowerShell** e confira com `python --version`. Deve aparecer `Python 3.13.x`.
+
+> Se o `python` abrir a Microsoft Store, veja o problema 3 da seção 9.
+
+### 3.3 Criar o ambiente e instalar os pacotes (uma vez só)
+
+```
+cd C:\mira
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install --upgrade pip
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+A instalação baixa ~1 GB e leva de 5 a 15 minutos.
+
+### 3.4 Primeiro teste
+
+```
+cd C:\mira
+.\venv\Scripts\python.exe mira_webcam.py
+```
+
+Na **primeira vez**:
+- aparece `Exportando modelo para OpenVINO (so na primeira vez)...`, que leva ~1 min;
+- depois `Carregando modelo...`, que leva ~10 s;
+- abre uma janela em **tela cheia** com a webcam. Aperte **Q** para sair.
+
+Das próximas vezes, abre em ~10 s.
+
+> **Por que `.\venv\Scripts\python.exe` em vez de só `python`?** Assim usa o Python do ambiente, onde os pacotes foram instalados, sem precisar "ativar" nada. Se preferir ativar:
+> - PowerShell: `.\venv\Scripts\Activate.ps1` e depois `python mira_webcam.py`. Se der erro de permissão, veja o problema 2 da seção 9.
+> - Git Bash: `source venv/Scripts/activate` e depois `python mira_webcam.py`.
+
+---
+
+## 4. Como usar
+
+Sempre a partir da pasta do projeto (`cd C:\mira`):
+
+```
+.\venv\Scripts\python.exe mira_webcam.py                        # webcam padrão
+.\venv\Scripts\python.exe mira_webcam.py --camera 1             # outra webcam (USB)
+.\venv\Scripts\python.exe mira_webcam.py --fonte C:\videos\obra.mp4      # arquivo de vídeo
+.\venv\Scripts\python.exe mira_webcam.py --fonte rtsp://usuario:senha@IP:554/...   # câmera RTSP
+```
+
+### Opções
+
+| Opção | Padrão | O que faz |
+|---|---|---|
+| `--camera N` | `0` | Índice da webcam (0, 1, 2...). |
+| `--fonte X` | | Arquivo de vídeo, endereço `rtsp://`, ou número de câmera. |
+| `--conf 0.5` | `0.35` | Confiança mínima. Mais alto = menos alarme falso, mas pode deixar passar EPI. |
+| `--imgsz 416` | `480` | Tamanho da imagem no modelo. Menor = mais rápido e menos preciso. |
+| `--janela 45` | `45` | Quantos quadros precisam concordar antes de mudar o status (45 ≈ 1,5 s). |
+| `--modelo X.pt` | `mira_ppe.pt` | Arquivo do modelo de capacete e colete. |
+| `--modelo-maos X.pt` | | Também verifica luvas e óculos (precisa do `mira_maos.pt`). |
+| `--drone` | | Modo drone (seção 6). |
+
+### Teclas (na janela do vídeo)
+
+| Tecla | Ação |
+|---|---|
+| **Q** | Sair |
+| **F** | Liga e desliga a tela cheia (abre em tela cheia) |
+| **S** | Salva uma foto do momento em `registros/` |
+
+### O que aparece na tela
+
+| Faixa de baixo | Significado |
+|---|---|
+| **AGUARDANDO** (cinza) | Ninguém na frente da câmera. |
+| **VERIFICANDO...** (amarelo) | Alguém apareceu; o MIRA está confirmando (~1,5 s). |
+| **LIBERADO** (verde) | EPI completo. |
+| **BLOQUEADO** (vermelho) | Falta EPI; a linha de baixo diz qual. |
+| **SEM SINAL** (amarelo) | A câmera caiu; o MIRA tenta reconectar sozinho a cada 3 s. |
+| **AGUARDANDO DRONE** (cinza) | Modo drone por RTMP esperando a transmissão começar. |
+
+No canto de cima, `FPS | IA` mostra os quadros por segundo da tela e quantos quadros por segundo o modelo analisa.
+
+As caixas mostram cada pessoa (verde = OK, vermelho = falta algo) e cada EPI detectado.
+
+---
+
+## 5. Registros (planilha e fotos)
+
+| Modo | Planilha | Fotos |
+|---|---|---|
+| Normal (webcam, vídeo, RTSP) | `registros/verificacoes.csv` | `registros/fotos/` |
+| Drone (`--drone`) | `registros/drone/verificacoes.csv` | `registros/drone/fotos/` |
+
+- Uma linha é gravada a cada **mudança** de status confirmado: `data_hora, status, faltando, foto`.
+- Só as linhas **BLOQUEADO** (`NAO_CONFORME`) têm foto.
+- A planilha abre no Excel. Se os acentos aparecerem errados, use Dados → De Texto/CSV → UTF-8.
+
+---
+
+## 6. Drone DJI Neo
+
+O SDK do Neo é fechado: não dá para pegar o vídeo direto por programação. Há dois caminhos, e **qual usar depende de você ter o controle RC-N3**.
+
+| Situação | Caminho |
+|---|---|
+| **Neo ligado só no celular** (Wi-Fi, sem controle) | **A: espelhar a tela do celular** (testado e funcionando) |
+| **Neo com o controle RC-N3** | **B: live RTMP do DJI Fly** ([docs/drone-neo.md](docs/drone-neo.md)) |
+
+> Sem o controle, o DJI Fly mostra a tela simplificada (Galeria / Controles / Configurações), que **não tem** a opção de transmissão ao vivo. Por isso, sem RC-N3, use o caminho A.
+
+### 6.1 Caminho A: espelhar a tela do celular (Android)
+
+```
+DJI Neo ──Wi-Fi──► celular (DJI Fly) ──cabo USB──► scrcpy (espelho) ──► OBS (câmera virtual) ──► MIRA
+```
+
+#### Preparação (uma vez só)
+
+**No celular:**
+1. Configurações → Sobre o telefone → toque **7 vezes** em "Número de compilação" (no Xiaomi fica em "Informações do software" ou "Versão do MIUI/HyperOS").
+2. Configurações → **Opções do desenvolvedor** → ligue **Depuração USB**.
+
+**No notebook** (PowerShell):
+```
+winget install --id Genymobile.scrcpy -e --source winget
+winget install --id OBSProject.OBSStudio -e --source winget
+```
+Depois **feche e abra o PowerShell**.
+
+**No OBS** (a configuração fica salva):
+1. Na primeira abertura, se aparecer o assistente, escolha **"Otimizar apenas para a câmera virtual"**.
+2. Clique com o botão direito no espaço vazio da caixa **Fontes** → **Adicionar** → **Captura de janela**. É "Captura de *janela*", não "de tela" nem "de monitor".
+3. Em **Janela**, escolha **[scrcpy.exe]: <nome do celular>** → **OK**. O scrcpy precisa estar aberto nessa hora (passo 2 abaixo).
+4. Clique na imagem e aperte **Ctrl + F** para preencher o quadro.
+
+#### Uso (toda vez)
+
+1. **Drone → celular:** ligue o Neo e abra o **DJI Fly**. Ele conecta pelo Wi-Fi do drone. Toque em **Controles** para abrir a tela da câmera e depois no ícone **[ ]** para ir à tela cheia.
+2. **Celular → notebook:** ligue o cabo USB, desbloqueie o celular e aceite **"Permitir depuração USB"** se aparecer. Num **PowerShell só para isso**, rode:
+   ```
+   scrcpy --no-audio --no-control
+   ```
+   Deixe essa janela aberta e **não minimize o espelho**, ou o OBS fica preto.
+3. **OBS:** abra e clique **Iniciar câmera virtual** (à direita).
+4. **MIRA**, em **outro PowerShell**:
+   ```
+   cd C:\mira
+   .\venv\Scripts\python.exe mira_webcam.py --drone --fonte 1
+   ```
+   Se aparecer a webcam do notebook, aperte **Q** e tente `--fonte 2` (depois `3`). O número é o da câmera virtual do OBS.
+5. **Voe baixo e perto**, com as pessoas de corpo inteiro no quadro. O Neo **não desvia de obstáculos**: mantenha distância do andaime.
+
+**Para encerrar:** Q no MIRA → **Interromper câmera virtual** no OBS → feche o espelho → pouse o drone.
+
+> **Regra de ouro:** um PowerShell por programa. Ctrl+C numa janela fecha o programa daquela janela.
+
+### 6.2 Caminho B: live RTMP (drone com controle RC-N3)
+
+Resumo: o DJI Fly transmite para um servidor local (MediaMTX) no notebook, e o MIRA lê desse servidor.
+
+1. Baixe o `mediamtx_vX.Y.Z_windows_amd64.zip` em [github.com/bluenviron/mediamtx/releases](https://github.com/bluenviron/mediamtx/releases) (testado com a v1.21.2) e extraia dentro de `drone/`.
+2. Uma vez, no PowerShell **como administrador**:
+   ```
+   netsh advfirewall firewall add rule name="MIRA drone RTMP" dir=in action=allow protocol=TCP localport=1935 profile=private
+   Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
+   ```
+3. Servidor: `& "C:\Program Files\Git\bin\bash.exe" drone/iniciar_servidor.sh`. Ele mostra o endereço `rtmp://<ip>:1935/neo`. Precisa do [Git for Windows](https://git-scm.com/download/win).
+4. MIRA: `.\venv\Scripts\python.exe mira_webcam.py --drone`
+5. DJI Fly: tela da câmera → **•••** → Transmissão → RTMP → cole o endereço → iniciar.
+
+Passo a passo completo, as formas de ligar celular e notebook e a solução de problemas desse caminho estão em [docs/drone-neo.md](docs/drone-neo.md).
+
+### 6.3 O que o modo `--drone` muda
+
+- A barra de cima mostra **MIRA | Drone**.
+- Os registros vão para `registros/drone/`.
+- **Sem pessoa detectada, não há veredito.** Com várias pessoas vistas de cima, juntar EPIs soltos poderia somar o capacete de um com o colete de outro e dar um LIBERADO falso.
+- Sem `--fonte`, lê `rtsp://127.0.0.1:8554/neo` (caminho B) e espera a transmissão em vez de fechar.
+
+---
+
+## 7. Como o sistema funciona
 
 ![Arquitetura do MIRA](docs/arquitetura.png)
 
-Fonte editável: [`docs/arquitetura.excalidraw`](docs/arquitetura.excalidraw) (abrir em [excalidraw.com](https://excalidraw.com)).
+Duas partes, ligadas pelo arquivo do modelo (`.pt`):
 
-## Rodar
+1. **Treino** (Google Colab, GPU grátis): os notebooks treinam um **YOLO26n** (Ultralytics) e baixam o arquivo `.pt`.
+2. **Execução** (`mira_webcam.py`, no notebook):
+   - `abrir_fonte()` abre a câmera, o vídeo ou o stream. Webcam usa DirectShow a 848x480 e 30 FPS. Streams de rede usam FFmpeg com timeout de 5 s e uma thread (`LeitorEmThread`) que fica sempre com o quadro mais novo, para o atraso não acumular.
+   - `carregar_modelo()` converte o `.pt` para OpenVINO na 1ª vez (~4x mais rápido no processador).
+   - `InferenciaEmThread` roda o modelo numa thread separada, para a tela andar na velocidade da câmera.
+   - `avaliar_frame()` associa cada EPI à pessoa cuja caixa contém o centro do EPI e decide `OK`, `NAO_CONFORME` ou `SEM_PESSOA`.
+   - Estabilização: o status só muda quando ≥70% dos últimos `--janela` quadros concordam.
+   - `Registro` grava a planilha e as fotos.
 
+### Classes (ids fixos, compartilhados entre notebooks e script)
+
+| Modelo | id no modelo | id no script | Classe |
+|---|---|---|---|
+| `mira_ppe.pt` | 0 | 0 `CAPACETE` | capacete |
+| | 1 | 1 `SEM_CAPACETE` | cabeça sem capacete |
+| | 2 | 2 `COLETE` | colete |
+| | 3 | 3 `SEM_COLETE` | sem colete |
+| | 4 | 4 `PESSOA` | pessoa |
+| `mira_maos.pt` | 0 | 5 `LUVAS` | luvas |
+| | 1 | 6 `MAOS` | mão sem luva |
+| | 2 | 7 `OCULOS` | óculos |
+| | 3 | 8 `ROSTO` | rosto |
+
+As classes do `mira_maos.pt` ganham +5 no script (`DESLOCAMENTO_MAOS`), para não colidir com as do primeiro modelo.
+
+Um EPI conta como **faltando** se a classe positiva não aparecer dentro da pessoa **ou** se a negativa aparecer (ex.: `SEM_CAPACETE`).
+
+---
+
+## 8. Retreinar e adicionar novos EPIs (ex.: bota)
+
+### 8.1 Retreinar o modelo atual
+
+1. Abra `MIRA_treino_colab.ipynb` no [Google Colab](https://colab.research.google.com) (Arquivo → Fazer upload de notebook).
+2. **Ambiente de execução → Alterar o tipo → GPU T4 → Salvar**.
+3. **Ambiente de execução → Executar tudo** (20 a 30 min).
+4. O `mira_ppe.pt` é baixado. Coloque-o na pasta do projeto e **apague a pasta `mira_ppe_openvino_model/`**, para ela ser recriada com o modelo novo.
+
+### 8.2 Colete
+
+**Já está pronto.** O `mira_ppe.pt` detecta `colete` e `sem_colete`, e o MIRA já exige colete.
+
+### 8.3 Bota: o que precisa ser feito
+
+O dataset do `mira_ppe.pt` (Construction Site Safety) **não tem bota**. O dataset **SH17**, usado no `MIRA_treino_maos_colab.ipynb`, tem as classes `shoes` (calçado de segurança) e `foot` (pé). Pela ordem das classes usadas no notebook, devem ser os ids **14** e **6**. **Confirme no `data.yaml` do SH17** (lista `names`) antes de treinar, e veja nas fotos se `foot` significa mesmo "pé sem calçado de segurança".
+
+Caminho sugerido, seguindo o padrão do projeto:
+
+**1. Notebook** `MIRA_treino_maos_colab.ipynb`, célula 4:
+```python
+MAPA  = {9: 0, 11: 1, 8: 2, 3: 3, 14: 4, 6: 5}
+NOMES = ["luvas", "maos", "oculos", "rosto", "bota", "pe"]
 ```
-python -m venv venv
-source venv/Scripts/activate
-pip install -r requirements.txt
-python mira_webcam.py
+Execute tudo e baixe o novo `mira_maos.pt` (~2 h).
+
+**2. Script** `mira_webcam.py`:
+- Linha 35: `LUVAS, MAOS, OCULOS, ROSTO, BOTA, PE = 5, 6, 7, 8, 9, 10`
+- `COR_CLASSE` (linha 45): `BOTA: VERDE, PE: VERMELHO`
+- `NOME_TELA` (linha 56): `BOTA: "bota", PE: "pe SEM bota"`
+- `avaliar_frame()` (linha 118), junto das luvas:
+  ```python
+  if BOTA not in tem or PE in tem:
+      faltando.add("bota")
+  ```
+- Hoje `verificar_maos` liga luvas **e** óculos juntos. Para exigir só bota e colete, separe com uma opção nova (ex.: `--itens capacete,colete,bota`) ou um parâmetro próprio para bota.
+
+**3. Rode:** `.\venv\Scripts\python.exe mira_webcam.py --modelo-maos mira_maos.pt`
+
+**Cuidados:**
+- **Enquadramento:** a câmera precisa ver os pés. No totem, a pessoa deve aparecer de corpo inteiro; muito perto, os pés saem do quadro e a bota "falta".
+- **A pessoa precisa ser detectada:** o MIRA associa o EPI à caixa da pessoa (com 10% de folga). Se a pessoa não for detectada, ele trata o quadro inteiro como uma pessoa (fora do modo drone).
+- **Licença:** o SH17 é **CC BY-NC-SA 4.0, só uso não comercial**.
+- **Por que não juntar tudo num modelo só:** cada dataset não anota as classes do outro. Misturar ensinaria ao modelo que bota (ou capacete) é "fundo".
+- **Testar sem câmera:** `--fonte video.mp4` com um vídeo que mostre pessoas com e sem bota.
+
+---
+
+## 9. Solução de problemas
+
+### Instalação e Python
+
+**1. `source : O termo 'source' não é reconhecido...`**
+Você está no PowerShell e `source` é comando do Git Bash. Use `.\venv\Scripts\python.exe mira_webcam.py` (sem ativar) ou `.\venv\Scripts\Activate.ps1`.
+
+**2. `Activate.ps1 não pode ser carregado porque a execução de scripts foi desabilitada`**
+Rode uma vez:
+```
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+Ou não ative e use `.\venv\Scripts\python.exe` direto.
+
+**3. `python` abre a Microsoft Store ou "não é reconhecido"**
+Instale o Python (seção 3.2) e abra um PowerShell novo. Se ainda abrir a Store: Configurações → Aplicativos → Configurações avançadas de aplicativos → **Aliases de execução de aplicativo** → desligue "python.exe" e "python3.exe".
+
+**4. `ModuleNotFoundError: No module named 'ultralytics'` (ou `cv2`)**
+O comando usou o Python do sistema, não o do ambiente. Rode com `.\venv\Scripts\python.exe ...` a partir da pasta do projeto. Se o `venv` não existe, faça a seção 3.3.
+
+**5. `pip install` falha ou alguma versão nova quebrou**
+Instale as versões testadas:
+```
+.\venv\Scripts\python.exe -m pip install "ultralytics==8.4.165" "opencv-python==5.0.0.93" "openvino==2026.4.0"
 ```
 
-Das próximas vezes, só as duas últimas linhas sem o `pip`. Pra sair: `Q` na janela do vídeo. `S` salva uma foto. `F` alterna a tela cheia.
+**6. `winget` diz "Please specify one of them using the --source option" e não instala**
+Acrescente `--source winget` ao comando, por exemplo `winget install --id Gyan.FFmpeg -e --source winget`.
 
-Na primeira execução o modelo é convertido para OpenVINO (pasta `mira_ppe_openvino_model/`, leva ~1 min), que roda bem mais rápido no CPU. O canto superior mostra `FPS | IA`: o FPS do vídeo (~30) e quantos frames por segundo o modelo analisa.
-
-## Opções
-
+**7. Programa recém-instalado "não é reconhecido" (scrcpy, ffmpeg...)**
+O PowerShell aberto antes da instalação não conhece o caminho novo. Feche e abra outro, ou rode:
 ```
-python mira_webcam.py --camera 1          # outra webcam
-python mira_webcam.py --conf 0.5          # menos falso alarme
-python mira_webcam.py --fonte rtsp://...  # câmera CFTV ou vídeo
-python mira_webcam.py --modelo-maos mira_maos.pt  # também exige luvas e óculos
+$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
 ```
 
-## Registros
+### MIRA
 
-`registros/verificacoes.csv` guarda cada verificação e `registros/fotos/` a foto de cada não conformidade.
+**8. Primeira execução demora / "Exportando modelo para OpenVINO"**
+Normal na primeira vez (~1 min). Se aparecer `Sem OpenVINO, usando PyTorch (mais lento)`, funciona do mesmo jeito, só mais devagar. Reinstale o `openvino` se quiser a versão rápida.
 
-## Retreinar o modelo
+**9. `Nao consegui abrir a camera/fonte. Tente --camera 1`**
+- Tente `--camera 1` ou `--camera 2`.
+- Feche programas que estejam usando a câmera (Teams, Zoom, navegador).
+- Configurações → Privacidade e segurança → **Câmera** → permita o acesso a "aplicativos da área de trabalho".
 
-Abrir `MIRA_treino_colab.ipynb` no Google Colab, usar GPU T4 e executar tudo. Gera um novo `mira_ppe.pt`.
+**10. Imagem lenta (FPS baixo no canto)**
+Ligue o carregador (no modo bateria o processador fica mais lento), feche programas pesados e tente `--imgsz 416` ou `--imgsz 320`.
 
-Luvas e óculos: mesmo processo com `MIRA_treino_maos_colab.ipynb` (~2 h, pode pedir conta grátis no Kaggle; instruções no notebook). Gera o `mira_maos.pt`.
+**11. Muito alarme falso, ou não detecta**
+- Muito BLOQUEADO falso: `--conf 0.5`.
+- Não detecta EPI: `--conf 0.25`.
+- Ilumine bem o local. O modelo foi treinado com fotos de obra tiradas de longe e erra mais com a pessoa muito perto da câmera.
 
-## Limitações
+**12. Mudei o `--imgsz` e ficou estranho / troquei o `.pt`**
+Apague a pasta `mira_ppe_openvino_model/`. Ela é recriada na próxima execução.
 
-- Treinado com fotos de obra tiradas de longe. De perto pode errar mais
-- YOLO26 é AGPL-3.0: ok pra POC, produto comercial precisa de licença
-- Dataset: Construction Site Safety (Roboflow), CC BY 4.0
-- Dataset de luvas e óculos: SH17 (Kaggle), CC BY-NC-SA 4.0: uso não comercial
+**13. Fica em `SEM SINAL` toda hora**
+A câmera de rede ou o drone está perdendo conexão. Aproxime os aparelhos ou verifique o cabo e o Wi-Fi. O MIRA reconecta sozinho e recomeça a análise do zero.
+
+### Drone, caminho A (scrcpy + OBS)
+
+**14. scrcpy: `ERROR: Device is unauthorized`**
+Desbloqueie o celular e toque em **Permitir** no aviso "Permitir depuração USB?" (marque "Sempre permitir"). Se o aviso não aparecer: tire e coloque o cabo, escolha "Transferência de arquivos" na notificação USB, ou em Opções do desenvolvedor → "Revogar autorizações de depuração USB" e reconecte.
+
+**15. scrcpy: `no devices` / não acha o celular**
+Troque o cabo (alguns só carregam) ou a porta USB e confira se a **Depuração USB** está ligada.
+
+**16. scrcpy no Xiaomi: erros `INJECT_EVENTS` ou `stay_on_while_plugged_in`**
+São bloqueios do Xiaomi e não impedem o espelho. Rode `scrcpy --no-audio --no-control`, sem `--stay-awake`.
+
+**17. Janela do scrcpy "Não está respondendo"**
+Feche pelo X e rode o scrcpy de novo.
+
+**18. OBS mostra tela preta**
+- O scrcpy precisa estar aberto e **não minimizado**.
+- Clique em **Captura de janela** → **Propriedades** → em **Janela**, escolha de novo **[scrcpy.exe]...**.
+- Se continuar preto, troque o "Método de captura" para **Windows 10 (1903 e superior)**.
+
+**19. O MIRA mostra a webcam do notebook em vez do drone**
+O índice da câmera virtual está errado. Aperte Q e tente `--fonte 2`, depois `--fonte 3`. A câmera virtual do OBS precisa estar **iniciada antes** de abrir o MIRA.
+
+**20. O MIRA ficou preto no meio do uso**
+O espelho caiu ou foi fechado (Ctrl+C na janela errada?). Rode o scrcpy de novo no PowerShell dele.
+
+### Drone, caminho B (RTMP)
+
+**21. Não acho "Transmissão" no DJI Fly**
+Sem o controle RC-N3, o DJI Fly do Neo não oferece a live RTMP. Use o caminho A.
+
+**22. O MIRA fica em `AGUARDANDO DRONE` e o terminal enche de `method DESCRIBE failed: 404 Not Found`**
+Normal enquanto a transmissão não chega: o MIRA tenta de novo a cada 3 s. Se a live já estiver no ar, veja o problema 25.
+
+**23. Servidor: `listen udp :8000: bind: Normalmente é permitida apenas uma utilização...`**
+Já existe um MediaMTX rodando (aberto em outra janela). Use esse ou feche e abra de novo:
+```
+Stop-Process -Name mediamtx
+```
+
+**24. `WSL ... execvpe(/bin/bash) failed`**
+O `bash` do PowerShell é o do WSL. Use o do Git: `& "C:\Program Files\Git\bin\bash.exe" drone/iniciar_servidor.sh`, ou abra o **Git Bash**.
+
+**25. O celular não conecta no servidor**
+- O celular e o notebook estão na mesma rede?
+- A rede está como **Privada**?
+- A regra de firewall da porta 1935 foi criada?
+- Se alguém clicou em "Cancelar" no aviso do Windows sobre o `mediamtx.exe`, o Windows criou uma regra de bloqueio. Apague-a em "Windows Defender Firewall com Segurança Avançada" → Regras de Entrada.
+
+Detalhes em [docs/drone-neo.md](docs/drone-neo.md).
+
+---
+
+## 10. Limitações e licenças
+
+- O modelo foi treinado com fotos de obra tiradas do chão e de longe. Erra mais de muito perto e vendo de cima (drone).
+- Luvas e óculos dependem do `mira_maos.pt`, que não vem no pacote.
+- **YOLO26 / Ultralytics: AGPL-3.0.** Serve para POC; produto comercial precisa de licença da Ultralytics.
+- **Dataset Construction Site Safety** (Roboflow): CC BY 4.0.
+- **Dataset SH17** (Kaggle): **CC BY-NC-SA 4.0, uso não comercial**.
+- scrcpy (Apache 2.0), OBS Studio (GPL-2.0) e MediaMTX (MIT) são programas externos, instalados à parte.
