@@ -97,8 +97,8 @@ def avaliar_frame(deteccoes, verificar_maos=False, frame_inteiro=True):
     pessoas = [d for d in deteccoes if d[0] == PESSOA]
     epis = [d for d in deteccoes if d[0] != PESSOA]
 
-    # Na portaria a pessoa costuma ficar muito perto da camera e o
-    # modelo pode nao achar a "pessoa" inteira. Nesse caso, avaliamos
+    # Na camera de perto (webcam) a pessoa pode ficar tao perto que o
+    # modelo nao acha a "pessoa" inteira. Nesse caso, avaliamos
     # o frame todo como se fosse uma pessoa so. No drone (vista aerea,
     # varias pessoas) isso misturaria EPIs de pessoas diferentes.
     if not pessoas:
@@ -141,14 +141,14 @@ def desenhar_caixa(frame, caixa, cor, texto, espessura=2):
 def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verificacao de EPI"):
     h, w = frame.shape[:2]
     if status == "OK":
-        cor, texto = VERDE, "LIBERADO"
+        cor, texto = VERDE, "CONFORME"
         detalhe = "EPI completo"
     elif status == "NAO_CONFORME":
-        cor, texto = VERMELHO, "BLOQUEADO"
+        cor, texto = VERMELHO, "NAO CONFORME"
         detalhe = "Falta: " + ", ".join(sorted(faltando))
     elif status == "VERIFICANDO":
         cor, texto = AMARELO, "VERIFICANDO..."
-        detalhe = "Fique parado de frente para a camera"
+        detalhe = "Analisando a imagem"
     elif status == "SEM_SINAL":
         cor, texto = AMARELO, "SEM SINAL"
         detalhe = "Reconectando a camera..."
@@ -157,7 +157,7 @@ def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verific
         detalhe = "Inicie a transmissao RTMP no DJI Fly"
     else:
         cor, texto = CINZA, "AGUARDANDO"
-        detalhe = "Posicione-se em frente a camera"
+        detalhe = "Nenhuma pessoa na imagem"
 
     # Barra superior com a marca
     cv2.rectangle(frame, (0, 0), (w, 36), AZUL_MARINHO, -1)
@@ -167,11 +167,12 @@ def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verific
     cv2.putText(frame, f"{fps:4.1f} FPS | IA {fps_ia:4.1f}", (w - 200, 25),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, BRANCO, 1, cv2.LINE_AA)
 
-    # Barra inferior com o status
-    cv2.rectangle(frame, (0, h - 70), (w, h), cor, -1)
-    cv2.putText(frame, texto, (16, h - 32), cv2.FONT_HERSHEY_SIMPLEX,
-                1.1, BRANCO, 3, cv2.LINE_AA)
-    cv2.putText(frame, detalhe, (18, h - 10), cv2.FONT_HERSHEY_SIMPLEX,
+    # Barra inferior com o status e o detalhe na mesma linha
+    cv2.rectangle(frame, (0, h - 40), (w, h), cor, -1)
+    cv2.putText(frame, texto, (12, h - 13), cv2.FONT_HERSHEY_SIMPLEX,
+                0.8, BRANCO, 2, cv2.LINE_AA)
+    (tw, _), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)
+    cv2.putText(frame, detalhe, (12 + tw + 20, h - 13), cv2.FONT_HERSHEY_SIMPLEX,
                 0.6, BRANCO, 1, cv2.LINE_AA)
 
 
