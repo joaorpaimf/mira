@@ -36,6 +36,7 @@ Fontes de vídeo aceitas:
 mira/
 ├── mira_webcam.py                 # o programa (script único)
 ├── mira_ppe.pt                    # modelo treinado: capacete, colete e pessoa
+├── mira_maos.pt                   # modelo treinado: luvas e óculos (opcional, --modelo-maos)
 ├── requirements.txt               # pacotes Python
 ├── MIRA_treino_colab.ipynb        # treino do mira_ppe.pt (Google Colab)
 ├── MIRA_treino_maos_colab.ipynb   # treino do mira_maos.pt (luvas, óculos), opcional
@@ -60,7 +61,6 @@ mira/
 | `venv/` | ambiente Python, específico de cada máquina | seção 3 |
 | `mira_ppe_openvino_model/` | versão otimizada do modelo | criada sozinha na 1ª execução (~1 min) |
 | `registros/` | planilha e fotos das verificações | criada sozinha ao usar |
-| `mira_maos.pt` | modelo de luvas e óculos, ainda não treinado | notebook `MIRA_treino_maos_colab.ipynb` (seção 8) |
 | `drone/mediamtx.exe` | servidor de vídeo, 57 MB | só para drone com controle RC-N3 (seção 6) |
 
 ---
@@ -70,7 +70,7 @@ mira/
 - **Windows 10 ou 11**, 64 bits. Testado no Windows 11.
 - **Python 3.12 ou 3.13**, 64 bits. Testado com 3.13.
 - ~**3 GB** livres em disco (os pacotes incluem o PyTorch).
-- Uma **webcam**. A embutida do notebook serve para testar.
+- Uma fonte de vídeo: **câmera de segurança (RTSP)**, **drone** (seção 6) ou **webcam**. A webcam do notebook serve para testar e demonstrar.
 - Internet só durante a instalação.
 - Não precisa de placa de vídeo: o modelo roda no processador via OpenVINO.
 
@@ -165,7 +165,7 @@ Sempre a partir da pasta do projeto (`cd C:\mira`):
 
 | Faixa de baixo | Significado |
 |---|---|
-| **AGUARDANDO** (cinza) | Ninguém na frente da câmera. |
+| **AGUARDANDO** (cinza) | Nenhuma pessoa na imagem. |
 | **VERIFICANDO...** (amarelo) | Alguém apareceu; o MIRA está confirmando (~1,5 s). |
 | **CONFORME** (verde) | EPI completo. |
 | **NÃO CONFORME** (vermelho) | Falta EPI; a linha de baixo diz qual. |
@@ -338,7 +338,7 @@ Execute tudo e baixe o novo `mira_maos.pt` (~2 h).
 - Linha 35: `LUVAS, MAOS, OCULOS, ROSTO, BOTA, PE = 5, 6, 7, 8, 9, 10`
 - `COR_CLASSE` (linha 45): `BOTA: VERDE, PE: VERMELHO`
 - `NOME_TELA` (linha 56): `BOTA: "bota", PE: "pe SEM bota"`
-- `avaliar_frame()` (linha 118), junto das luvas:
+- `avaliar_frame()` (linha 119), junto das luvas:
   ```python
   if BOTA not in tem or PE in tem:
       faltando.add("bota")
@@ -348,7 +348,7 @@ Execute tudo e baixe o novo `mira_maos.pt` (~2 h).
 **3. Rode:** `.\venv\Scripts\python.exe mira_webcam.py --modelo-maos mira_maos.pt`
 
 **Cuidados:**
-- **Enquadramento:** a câmera precisa ver os pés. No totem, a pessoa deve aparecer de corpo inteiro; muito perto, os pés saem do quadro e a bota "falta".
+- **Enquadramento:** a câmera precisa ver os pés. A pessoa deve aparecer de corpo inteiro; muito perto, os pés saem do quadro e a bota "falta".
 - **A pessoa precisa ser detectada:** o MIRA associa o EPI à caixa da pessoa (com 10% de folga). Se a pessoa não for detectada, ele trata o quadro inteiro como uma pessoa (fora do modo drone).
 - **Licença:** o SH17 é **CC BY-NC-SA 4.0, só uso não comercial**.
 - **Por que não juntar tudo num modelo só:** cada dataset não anota as classes do outro. Misturar ensinaria ao modelo que bota (ou capacete) é "fundo".
@@ -470,8 +470,8 @@ Detalhes em [docs/drone-neo.md](docs/drone-neo.md).
 ## 10. Limitações e licenças
 
 - O modelo foi treinado com fotos de obra tiradas do chão e de longe. Erra mais de muito perto e vendo de cima (drone).
-- Luvas e óculos dependem do `mira_maos.pt`, que não vem no pacote.
-- **YOLO26 / Ultralytics: AGPL-3.0.** Serve para POC; produto comercial precisa de licença da Ultralytics.
+- Luvas e óculos só são verificados com `--modelo-maos mira_maos.pt`. Esse modelo acerta menos que o de capacete e colete (mAP50-95: luvas 0,32, óculos 0,31).
+- **YOLO26 / Ultralytics: AGPL-3.0.** Serve para testes e demonstração; uso comercial precisa de licença da Ultralytics.
 - **Dataset Construction Site Safety** (Roboflow): CC BY 4.0.
 - **Dataset SH17** (Kaggle): **CC BY-NC-SA 4.0, uso não comercial**.
 - scrcpy (Apache 2.0), OBS Studio (GPL-2.0) e MediaMTX (MIT) são programas externos, instalados à parte.
