@@ -1,6 +1,6 @@
 # MIRA | Verificação de EPI por câmera
 
-O MIRA (Modelo de Inspeção e Resposta Autônoma) olha uma câmera, detecta pessoas e verifica se estão com **capacete** e **colete**. Na tela aparece **LIBERADO** (verde) ou **BLOQUEADO** (vermelho), com o que está faltando. Cada verificação fica registrada em planilha, e as não conformidades ganham foto.
+O MIRA (Modelo de Inspeção e Resposta Autônoma) olha uma câmera, detecta pessoas e verifica se estão com **capacete** e **colete**. Na tela aparece **CONFORME** (verde) ou **NÃO CONFORME** (vermelho), com o que está faltando. Cada verificação fica registrada em planilha, e as não conformidades ganham foto.
 
 Tudo roda **localmente no notebook**, sem internet: a internet só é necessária para instalar e para retreinar o modelo.
 
@@ -167,8 +167,8 @@ Sempre a partir da pasta do projeto (`cd C:\mira`):
 |---|---|
 | **AGUARDANDO** (cinza) | Ninguém na frente da câmera. |
 | **VERIFICANDO...** (amarelo) | Alguém apareceu; o MIRA está confirmando (~1,5 s). |
-| **LIBERADO** (verde) | EPI completo. |
-| **BLOQUEADO** (vermelho) | Falta EPI; a linha de baixo diz qual. |
+| **CONFORME** (verde) | EPI completo. |
+| **NÃO CONFORME** (vermelho) | Falta EPI; a linha de baixo diz qual. |
 | **SEM SINAL** (amarelo) | A câmera caiu; o MIRA tenta reconectar sozinho a cada 3 s. |
 | **AGUARDANDO DRONE** (cinza) | Modo drone por RTMP esperando a transmissão começar. |
 
@@ -186,7 +186,7 @@ As caixas mostram cada pessoa (verde = OK, vermelho = falta algo) e cada EPI det
 | Drone (`--drone`) | `registros/drone/verificacoes.csv` | `registros/drone/fotos/` |
 
 - Uma linha é gravada a cada **mudança** de status confirmado: `data_hora, status, faltando, foto`.
-- Só as linhas **BLOQUEADO** (`NAO_CONFORME`) têm foto.
+- Só as linhas **NÃO CONFORME** (`NAO_CONFORME`) têm foto.
 - A planilha abre no Excel. Se os acentos aparecerem errados, use Dados → De Texto/CSV → UTF-8.
 
 ---
@@ -268,7 +268,7 @@ Passo a passo completo, as formas de ligar celular e notebook e a solução de p
 
 - A barra de cima mostra **MIRA | Drone**.
 - Os registros vão para `registros/drone/`.
-- **Sem pessoa detectada, não há veredito.** Com várias pessoas vistas de cima, juntar EPIs soltos poderia somar o capacete de um com o colete de outro e dar um LIBERADO falso.
+- **Sem pessoa detectada, não há veredito.** Com várias pessoas vistas de cima, juntar EPIs soltos poderia somar o capacete de um com o colete de outro e dar um CONFORME falso.
 - Sem `--fonte`, lê `rtsp://127.0.0.1:8554/neo` (caminho B) e espera a transmissão em vez de fechar.
 
 ---
@@ -405,7 +405,7 @@ Normal na primeira vez (~1 min). Se aparecer `Sem OpenVINO, usando PyTorch (mais
 Ligue o carregador (no modo bateria o processador fica mais lento), feche programas pesados e tente `--imgsz 416` ou `--imgsz 320`.
 
 **11. Muito alarme falso, ou não detecta**
-- Muito BLOQUEADO falso: `--conf 0.5`.
+- Muito NÃO CONFORME falso: `--conf 0.5`.
 - Não detecta EPI: `--conf 0.25`.
 - Ilumine bem o local. O modelo foi treinado com fotos de obra tiradas de longe e erra mais com a pessoa muito perto da câmera.
 
