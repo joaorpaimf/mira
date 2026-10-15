@@ -19,6 +19,7 @@ python mira_webcam.py --camera 1           # outra webcam
 python mira_webcam.py --fonte video.mp4    # arquivo ou rtsp://... (CFTV)
 python mira_webcam.py --conf 0.5 --imgsz 480 --janela 45 --modelo mira_ppe.pt
 python mira_webcam.py --modelo-maos mira_maos.pt   # também luvas e óculos (2º modelo)
+python mira_webcam.py --drone              # DJI Neo via MediaMTX (bash drone/iniciar_servidor.sh); ver docs/drone-neo.md
 ```
 
 Na janela do vídeo: `Q` sai, `S` salva foto em `registros/`, `F` alterna tela cheia (abre em tela cheia). Não há testes, lint nem build. `--fonte video.mp4` é a forma de testar sem câmera.
