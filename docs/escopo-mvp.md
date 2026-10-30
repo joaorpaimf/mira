@@ -15,7 +15,7 @@ Decidido em 03–04/10/2026 e revisto em 09/10/2026 (saíram o totem e a libera�
 
 - Notebook como servidor local, com as câmeras de perto e de longe.
 - Sem identificação: eventos anônimos com foto.
-- Interface (30/10/2026): **janela de abertura** (`MIRA.bat`) para escolher a câmera e os EPIs; o vídeo abre na janela do MIRA, uma câmera por vez. **Sem mosaico** e sem página web.
+- Interface (30/10/2026): **janela de abertura** (`MIRA (clique aqui).bat`) para escolher a câmera e os EPIs; o vídeo abre na janela do MIRA, uma câmera por vez. **Sem mosaico** e sem página web.
 - Alerta:
   - Infração confirmada → câmera com **borda vermelha** e **um bipe** no início.
   - Botão **"ciente"**, no monitor local ou no portal; o primeiro clique vale para os dois.

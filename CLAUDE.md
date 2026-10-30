@@ -21,7 +21,7 @@ python mira_webcam.py --conf 0.5 --imgsz 480 --janela 45 --modelo mira_ppe.pt
 python mira_webcam.py --modelo-maos mira_maos.pt   # também luvas e óculos (2º modelo)
 python mira_webcam.py --modelo-cinturao mira_cinturao.pt   # também cinturão (3º modelo), só em câmera de trabalho em altura
 python mira_webcam.py --epis capacete,colete,cinturao   # escolhe os EPIs cobrados (carrega só os modelos necessários)
-python mira_interface.py                   # janela de abertura (o MIRA.bat abre ela com duplo clique)
+python mira_interface.py                   # janela de abertura (o "MIRA (clique aqui).bat" abre ela com duplo clique)
 python mira_webcam.py --drone              # DJI Neo via MediaMTX (bash drone/iniciar_servidor.sh); ver docs/drone-neo.md
 ```
 
@@ -45,7 +45,7 @@ Três partes. O treino e a execução são ligados pelos arquivos de pesos `mira
    - Estabilização: `deque` com os últimos `--janela` frames; o status confirmado só muda quando o histórico está cheio e ≥70% dos frames concordam. A janela conta frames *inferidos*; o padrão 45 ≈ 1,5 s a 30 FPS. O painel mostra `VERIFICANDO` enquanto há detecção mas nada confirmado.
    - `Registro`: a cada mudança de status confirmado (exceto `SEM_PESSOA`) grava linha em `registros/verificacoes.csv` e, se `NAO_CONFORME`, salva foto em `registros/fotos/`.
 
-3. **Janela de abertura** — `mira_interface.py` (Tkinter, aberto pelo `MIRA.bat` com `pythonw`): caixas para os EPIs e opções de câmera (webcam, vídeo, RTSP, drone pelo OBS, drone por RTMP). O **Iniciar** roda `mira_webcam.py --epis ...` como outro processo, e o vídeo continua na janela do OpenCV. A janela mostra a última linha da saída como status e, se o código de saída não for 0, as últimas linhas num aviso; por isso falhas no `main` saem com código diferente de 0. Uma câmera por vez. A lista `EPIS` da janela repete os nomes do `EPIS` do script, para não importar o `mira_webcam.py` (lento) só para abrir.
+3. **Janela de abertura** — `mira_interface.py` (Tkinter, aberto pelo `MIRA (clique aqui).bat` com `pythonw`): caixas para os EPIs e opções de câmera (webcam, vídeo, RTSP, drone pelo OBS, drone por RTMP). O **Iniciar** roda `mira_webcam.py --epis ...` como outro processo, e o vídeo continua na janela do OpenCV. A janela mostra a última linha da saída como status e, se o código de saída não for 0, as últimas linhas num aviso; por isso falhas no `main` saem com código diferente de 0. Uma câmera por vez. A lista `EPIS` da janela repete os nomes do `EPIS` do script, para não importar o `mira_webcam.py` (lento) só para abrir.
 
 ### Contrato de classes
 
