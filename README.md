@@ -34,7 +34,7 @@ Fontes de vídeo aceitas:
 
 ```
 mira/
-├── MIRA.bat                       # abre a janela do MIRA (duplo clique)
+├── MIRA (clique aqui).bat         # abre a janela do MIRA (duplo clique)
 ├── mira_interface.py              # a janela de abertura (escolhe EPIs e câmera)
 ├── mira_webcam.py                 # o programa (verificação e vídeo)
 ├── mira_ppe.pt                    # modelo treinado: capacete, colete e pessoa
@@ -139,9 +139,9 @@ Das próximas vezes, abre em ~10 s.
 
 ## 4. Como usar
 
-### 4.1 Pela janela (MIRA.bat)
+### 4.1 Pela janela
 
-Dê **dois cliques no `MIRA.bat`**, na pasta do projeto. Abre a janela de abertura:
+Dê **dois cliques no `MIRA (clique aqui).bat`**, na pasta do projeto. Abre a janela de abertura:
 
 1. **O que verificar:** marque os EPIs que essa câmera vai cobrar, em qualquer combinação (só cinturão, colete e óculos, os cinco...). Capacete e colete já vêm marcados. Um EPI fica cinza, com "(falta ...)", se o arquivo do modelo dele não estiver na pasta.
 2. **Câmera:** escolha uma:
@@ -154,7 +154,7 @@ Dê **dois cliques no `MIRA.bat`**, na pasta do projeto. Abre a janela de abertu
 
 Se der algum problema (câmera que não abre, por exemplo), a janela mostra a mensagem de erro. Ela abre uma câmera por vez; para várias ao mesmo tempo, use a linha de comando, um PowerShell por câmera.
 
-**Atalho na área de trabalho:** botão direito no `MIRA.bat` → **Mostrar mais opções** → **Enviar para** → **Área de trabalho (criar atalho)**. Para o atalho ficar com o ícone do MIRA: botão direito no atalho → **Propriedades** → **Alterar ícone...** → **Procurar...** → `marca\mira.ico` → **OK**. O próprio `MIRA.bat` não aceita ícone; só o atalho.
+**Atalho na área de trabalho:** botão direito no `MIRA (clique aqui).bat` → **Mostrar mais opções** → **Enviar para** → **Área de trabalho (criar atalho)**. Para o atalho ficar com o ícone do MIRA: botão direito no atalho → **Propriedades** → **Alterar ícone...** → **Procurar...** → `marca\mira.ico` → **OK**. O próprio `MIRA (clique aqui).bat` não aceita ícone; só o atalho.
 
 ### 4.2 Pela linha de comando
 

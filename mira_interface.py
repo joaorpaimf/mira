@@ -3,7 +3,7 @@ MIRA - janela de abertura
 Escolhe os EPIs cobrados e a camera, e abre o mira_webcam.py com essas
 opcoes (como outro processo; o video abre na janela de sempre).
 
-Uso:  MIRA.bat (duplo clique)   ou   python mira_interface.py
+Uso:  "MIRA (clique aqui).bat" (duplo clique)   ou   python mira_interface.py
 """
 import ctypes
 import os
