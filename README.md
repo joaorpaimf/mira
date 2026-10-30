@@ -48,6 +48,10 @@ mira/
 │   ├── iniciar_servidor.sh        # liga o servidor de vídeo (drone com controle RC-N3)
 │   ├── simular_drone.sh           # simula o drone com um vídeo, para testes
 │   └── .gitignore
+├── marca/
+│   ├── mira-logo.png              # logo da janela de abertura
+│   ├── mira.ico                   # ícone da janela e do atalho
+│   └── mira-simbolo-barra.png     # símbolo na barra de cima do vídeo
 ├── docs/
 │   ├── drone-neo.md               # detalhes do caminho por RTMP (drone com controle)
 │   ├── escopo-mvp.md              # escopo e decisões do MVP
@@ -150,7 +154,7 @@ Dê **dois cliques no `MIRA.bat`**, na pasta do projeto. Abre a janela de abertu
 
 Se der algum problema (câmera que não abre, por exemplo), a janela mostra a mensagem de erro. Ela abre uma câmera por vez; para várias ao mesmo tempo, use a linha de comando, um PowerShell por câmera.
 
-**Atalho na área de trabalho:** botão direito no `MIRA.bat` → **Mostrar mais opções** → **Enviar para** → **Área de trabalho (criar atalho)**.
+**Atalho na área de trabalho:** botão direito no `MIRA.bat` → **Mostrar mais opções** → **Enviar para** → **Área de trabalho (criar atalho)**. Para o atalho ficar com o ícone do MIRA: botão direito no atalho → **Propriedades** → **Alterar ícone...** → **Procurar...** → `marca\mira.ico` → **OK**. O próprio `MIRA.bat` não aceita ícone; só o atalho.
 
 ### 4.2 Pela linha de comando
 

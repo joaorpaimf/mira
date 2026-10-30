@@ -57,7 +57,8 @@ VERMELHO = (40, 40, 220)
 AMARELO = (0, 200, 255)
 CINZA = (160, 160, 160)
 BRANCO = (255, 255, 255)
-AZUL_MARINHO = (80, 30, 10)
+# Azul Profundo da marca (#021849), o mesmo do fundo do simbolo da barra
+AZUL_PROFUNDO = (73, 24, 2)
 
 COR_CLASSE = {
     CAPACETE: VERDE,
@@ -87,6 +88,11 @@ NOME_TELA = {
 }
 
 TITULO = "MIRA - Verificacao de EPI"
+
+# Simbolo da marca na barra de cima; sem o arquivo, a barra fica so com o titulo
+ARQUIVO_SIMBOLO = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "marca", "mira-simbolo-barra.png")
+SIMBOLO = cv2.imread(ARQUIVO_SIMBOLO) if os.path.exists(ARQUIVO_SIMBOLO) else None
 
 # Modo drone: o DJI Fly publica RTMP no MediaMTX, que entrega RTSP aqui
 FONTE_DRONE = "rtsp://127.0.0.1:8554/neo"
@@ -182,8 +188,13 @@ def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verific
         detalhe = "Nenhuma pessoa na imagem"
 
     # Barra superior com a marca
-    cv2.rectangle(frame, (0, 0), (w, 36), AZUL_MARINHO, -1)
-    cv2.putText(frame, titulo, (12, 25),
+    cv2.rectangle(frame, (0, 0), (w, 36), AZUL_PROFUNDO, -1)
+    x_titulo = 12
+    if SIMBOLO is not None:
+        sh, sw = SIMBOLO.shape[:2]
+        frame[4:4 + sh, 6:6 + sw] = SIMBOLO
+        x_titulo = 40
+    cv2.putText(frame, titulo, (x_titulo, 25),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, BRANCO, 2, cv2.LINE_AA)
     # FPS da tela e FPS do modelo (IA), que pode ser menor
     cv2.putText(frame, f"{fps:4.1f} FPS | IA {fps_ia:4.1f}", (w - 200, 25),

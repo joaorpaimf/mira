@@ -61,6 +61,7 @@ Um EPI conta como faltando se a classe positiva não aparecer **ou** se a negati
 ## Observações
 
 - `registros/` e `venv/` estão no `.gitignore`.
+- `marca/`: arquivos derivados do `MIRA-contexto-de-design.zip` da marca (o zip não fica no repo). `mira-logo.png` é a logo azul sem fundo recortada pelo alfa e reduzida para 280 px (com alfa pré-multiplicado). `mira.ico` é o símbolo azul sobre fundo branco: o fundo `#F2F3F7` do `mira-simbolo-azul.png` vira `#FFFFFF`, e cada pixel é recalculado pela distância até a cor do fundo (variações abaixo de 3% contam como fundo), para a borda do traço continuar suave. O recorte é um quadrado com ~10% de margem em volta do desenho, nos tamanhos 16 a 256 (Pillow). O fundo branco faz o ícone aparecer em barra de tarefas clara e escura. `mira-simbolo-barra.png` é o símbolo branco (fundo `#021849`) no mesmo recorte, em 28x28. A janela de abertura usa a paleta da marca (tema ttk `clam`, porque o nativo ignora a cor dos botões). A barra de cima do vídeo usa o Azul Profundo, igual ao fundo do símbolo, para o quadrado dele sumir. As cores de status (verde, vermelho, amarelo, cinza) ficam fora da paleta de propósito, porque são alertas no vídeo.
 - `docs/arquitetura.excalidraw` é o diagrama de arquitetura (fonte editável, abrir em excalidraw.com); `docs/arquitetura.png` é o export exibido no README — reexportar ao alterar o diagrama.
 - Limitações conhecidas: modelo treinado com fotos de obra tiradas de longe, erra mais de perto; YOLO26/Ultralytics é AGPL-3.0 (uso comercial exige licença).
 

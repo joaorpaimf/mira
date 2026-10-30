@@ -5,6 +5,7 @@ opcoes (como outro processo; o video abre na janela de sempre).
 
 Uso:  MIRA.bat (duplo clique)   ou   python mira_interface.py
 """
+import ctypes
 import os
 import subprocess
 import sys
@@ -14,6 +15,14 @@ from collections import deque
 from tkinter import filedialog, messagebox, ttk
 
 PASTA = os.path.dirname(os.path.abspath(__file__))
+MARCA = os.path.join(PASTA, "marca")
+
+# Paleta da marca (guia de design do MIRA)
+AZUL_PROFUNDO = "#021849"
+AZUL_ACO = "#2D4273"
+BRANCO_GELO = "#F2F2EE"
+CINZA_TECNICO = "#4F5870"
+NEVOA = "#A9B1C6"
 
 # (nome em --epis, texto na janela, arquivo do modelo, lembrete)
 # Mesmos nomes do EPIS do mira_webcam.py
@@ -28,6 +37,23 @@ PADRAO = ("capacete", "colete")
 NEGRITO = ("Segoe UI", 10, "bold")
 
 
+def aplicar_cores(raiz):
+    """Cores da marca. Usa o tema clam porque o tema nativo do Windows
+    ignora a cor dos botoes."""
+    estilo = ttk.Style(raiz)
+    estilo.theme_use("clam")
+    raiz.configure(background=BRANCO_GELO)
+    estilo.configure(".", background=BRANCO_GELO, foreground=AZUL_PROFUNDO)
+    estilo.map("TCheckbutton", background=[("active", BRANCO_GELO)])
+    estilo.map("TRadiobutton", background=[("active", BRANCO_GELO)])
+    estilo.configure("Apoio.TLabel", foreground=CINZA_TECNICO)
+    estilo.configure("Iniciar.TButton", background=AZUL_PROFUNDO, foreground=BRANCO_GELO,
+                     font=NEGRITO, padding=(24, 6), borderwidth=0)
+    estilo.map("Iniciar.TButton",
+               background=[("disabled", NEVOA), ("pressed", AZUL_ACO), ("active", AZUL_ACO)],
+               foreground=[("disabled", BRANCO_GELO)])
+
+
 class Janela:
     def __init__(self, raiz):
         self.raiz = raiz
@@ -38,13 +64,24 @@ class Janela:
         raiz.title("MIRA - Verificação de EPI")
         raiz.resizable(False, False)
         raiz.protocol("WM_DELETE_WINDOW", self.fechar)
+        aplicar_cores(raiz)
+        # Sem os arquivos da marca, a janela abre sem icone e sem logo
+        try:
+            raiz.iconbitmap(default=os.path.join(MARCA, "mira.ico"))
+        except tk.TclError:
+            pass
         q = ttk.Frame(raiz, padding=16)
         q.grid()
+        try:
+            self.logo = tk.PhotoImage(file=os.path.join(MARCA, "mira-logo.png"))
+            ttk.Label(q, image=self.logo).grid(row=0, column=0, columnspan=3, pady=(0, 12))
+        except tk.TclError:
+            pass
 
         # O que verificar
-        ttk.Label(q, text="O que verificar", font=NEGRITO).grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(q, text="O que verificar", font=NEGRITO).grid(row=1, column=0, columnspan=3, sticky="w")
         self.marcados = {}
-        linha = 1
+        linha = 2
         for nome, texto, arquivo, lembrete in EPIS:
             var = tk.BooleanVar(value=nome in PADRAO)
             caixa = ttk.Checkbutton(q, text=texto, variable=var)
@@ -54,7 +91,7 @@ class Janela:
                 var.set(False)
                 caixa.state(["disabled"])
                 lembrete = f"(falta {arquivo})"
-            ttk.Label(q, text=lembrete, foreground="gray").grid(row=linha, column=1, columnspan=2, sticky="w")
+            ttk.Label(q, text=lembrete, style="Apoio.TLabel").grid(row=linha, column=1, columnspan=2, sticky="w")
             self.marcados[nome] = var
             linha += 1
 
@@ -85,15 +122,15 @@ class Janela:
         linha += 1
 
         # Iniciar e status
-        self.botao = ttk.Button(q, text="Iniciar", command=self.iniciar)
+        self.botao = ttk.Button(q, text="Iniciar", style="Iniciar.TButton", command=self.iniciar)
         self.botao.grid(row=linha, column=0, columnspan=3, pady=(16, 4))
         linha += 1
         self.status = tk.StringVar()
-        ttk.Label(q, textvariable=self.status, foreground="gray", wraplength=420).grid(
+        ttk.Label(q, textvariable=self.status, style="Apoio.TLabel", wraplength=420).grid(
             row=linha, column=0, columnspan=3)
         linha += 1
-        ttk.Label(q, text="No vídeo:  Q fecha   |   F tela cheia   |   S salva foto").grid(
-            row=linha, column=0, columnspan=3, pady=(8, 0))
+        ttk.Label(q, text="No vídeo:  Q fecha   |   F tela cheia   |   S salva foto",
+                  style="Apoio.TLabel").grid(row=linha, column=0, columnspan=3, pady=(8, 0))
 
     def procurar(self):
         arquivo = filedialog.askopenfilename(
@@ -184,6 +221,13 @@ class Janela:
 
 
 def main():
+    # Id proprio no Windows: sem ele a barra de tarefas agrupa a janela com o
+    # pythonw.exe e mostra o icone do Python
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MIRA.Verificacao")
+        except (AttributeError, OSError):
+            pass
     raiz = tk.Tk()
     Janela(raiz)
     raiz.mainloop()
