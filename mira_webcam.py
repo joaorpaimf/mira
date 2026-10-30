@@ -1,12 +1,14 @@
 """
 MIRA - Modelo de Inspecao e Resposta Autonoma
-MVP: verificacao de EPI (capacete + colete; luvas + oculos com --modelo-maos) pela webcam.
+MVP: verificacao de EPI (capacete + colete; luvas + oculos com --modelo-maos;
+cinturao com --modelo-cinturao) pela webcam.
 
 Uso:
     python mira_webcam.py                 # webcam padrao
     python mira_webcam.py --camera 1      # outra camera
     python mira_webcam.py --fonte video.mp4
     python mira_webcam.py --modelo-maos mira_maos.pt   # tambem luvas e oculos
+    python mira_webcam.py --modelo-cinturao mira_cinturao.pt   # tambem cinturao
     python mira_webcam.py --drone         # DJI Neo via MediaMTX (ver docs/drone-neo.md)
 
 Teclas:  Q = sair   |   S = salvar foto do frame atual   |   F = tela cheia
@@ -33,6 +35,10 @@ CAPACETE, SEM_CAPACETE, COLETE, SEM_COLETE, PESSOA = 0, 1, 2, 3, 4
 # DESLOCAMENTO_MAOS, para nao colidir com as de cima
 DESLOCAMENTO_MAOS = 5
 LUVAS, MAOS, OCULOS, ROSTO = 5, 6, 7, 8
+# Classes do modelo de cinturao (mira_cinturao.pt): ids 0..1 dele somados a
+# DESLOCAMENTO_CINTURAO
+DESLOCAMENTO_CINTURAO = 9
+CINTURAO, SEM_CINTURAO = 9, 10
 
 # Cores (BGR)
 VERDE = (60, 180, 75)
@@ -52,6 +58,8 @@ COR_CLASSE = {
     OCULOS: VERDE,
     MAOS: VERMELHO,
     ROSTO: CINZA,
+    CINTURAO: VERDE,
+    SEM_CINTURAO: VERMELHO,
 }
 NOME_TELA = {
     CAPACETE: "capacete",
@@ -63,6 +71,8 @@ NOME_TELA = {
     OCULOS: "oculos",
     MAOS: "mao SEM luva",
     ROSTO: "rosto",
+    CINTURAO: "cinturao",
+    SEM_CINTURAO: "SEM cinturao",
 }
 
 TITULO = "MIRA - Verificacao de EPI"
@@ -83,15 +93,17 @@ def dentro(ponto, caixa, folga=0.1):
             caixa[1] - folga * h <= y <= caixa[3] + folga * h)
 
 
-def avaliar_frame(deteccoes, verificar_maos=False, frame_inteiro=True):
+def avaliar_frame(deteccoes, verificar_maos=False, frame_inteiro=True,
+                  verificar_cinturao=False):
     """
     Recebe lista de (classe, conf, caixa) e decide o status do frame.
     Com verificar_maos, exige tambem luvas e oculos.
+    Com verificar_cinturao, exige tambem cinturao.
     Com frame_inteiro=False (drone), sem nenhuma pessoa detectada o
     resultado e SEM_PESSOA, mesmo com EPIs soltos.
     Retorna (status, faltando, pessoas)
       status: "OK", "NAO_CONFORME" ou "SEM_PESSOA"
-      faltando: set com "capacete"/"colete" (e "luvas"/"oculos")
+      faltando: set com "capacete"/"colete" (e "luvas"/"oculos"/"cinturao")
       pessoas: lista de (caixa, ok, faltando) para desenhar
     """
     pessoas = [d for d in deteccoes if d[0] == PESSOA]
@@ -121,6 +133,8 @@ def avaliar_frame(deteccoes, verificar_maos=False, frame_inteiro=True):
             # Oculos nao tem classe negativa: falta se nao aparecer
             if OCULOS not in tem:
                 faltando.add("oculos")
+        if verificar_cinturao and (CINTURAO not in tem or SEM_CINTURAO in tem):
+            faltando.add("cinturao")
         resultado.append((caixa, not faltando, faltando))
         faltando_geral |= faltando
 
@@ -322,9 +336,10 @@ class Verificador:
     """Roda o modelo num frame e estabiliza o status com os ultimos frames."""
 
     def __init__(self, modelo, conf, imgsz, janela, modelo_maos=None,
-                 pasta="registros", frame_inteiro=True):
+                 pasta="registros", frame_inteiro=True, modelo_cinturao=None):
         self.modelo = modelo
         self.modelo_maos = modelo_maos
+        self.modelo_cinturao = modelo_cinturao
         self.conf = conf
         self.imgsz = imgsz
         self.frame_inteiro = frame_inteiro
@@ -349,9 +364,12 @@ class Verificador:
         deteccoes = self.detectar(self.modelo, frame)
         if self.modelo_maos is not None:
             deteccoes += self.detectar(self.modelo_maos, frame, DESLOCAMENTO_MAOS)
+        if self.modelo_cinturao is not None:
+            deteccoes += self.detectar(self.modelo_cinturao, frame, DESLOCAMENTO_CINTURAO)
 
         status, faltando, pessoas = avaliar_frame(deteccoes, self.modelo_maos is not None,
-                                                  self.frame_inteiro)
+                                                  self.frame_inteiro,
+                                                  self.modelo_cinturao is not None)
         historico = self.historico
         historico.append((status, frozenset(faltando)))
 
@@ -490,6 +508,8 @@ def main():
     ap.add_argument("--modelo", default="mira_ppe.pt", help="arquivo do modelo")
     ap.add_argument("--modelo-maos", default=None,
                     help="modelo de luvas e oculos (ex.: mira_maos.pt); sem ele verifica so capacete e colete")
+    ap.add_argument("--modelo-cinturao", default=None,
+                    help="modelo de cinturao (ex.: mira_cinturao.pt); use so em camera de trabalho em altura")
     ap.add_argument("--camera", default="0", help="indice da webcam (0, 1, ...)")
     ap.add_argument("--fonte", default=None, help="video ou stream (ex.: RTSP de CFTV)")
     ap.add_argument("--drone", action="store_true",
@@ -503,6 +523,8 @@ def main():
 
     modelo = carregar_modelo(args.modelo, args.imgsz)
     modelo_maos = carregar_modelo(args.modelo_maos, args.imgsz) if args.modelo_maos else None
+    modelo_cinturao = (carregar_modelo(args.modelo_cinturao, args.imgsz)
+                       if args.modelo_cinturao else None)
     fonte = args.fonte or (FONTE_DRONE if args.drone else args.camera)
     cap = abrir_fonte(fonte)
     # No drone o MIRA costuma ser ligado antes da live: espera em vez de sair
@@ -512,7 +534,8 @@ def main():
 
     pasta = os.path.join("registros", "drone") if args.drone else "registros"
     verificador = Verificador(modelo, args.conf, args.imgsz, args.janela, modelo_maos,
-                              pasta, frame_inteiro=not args.drone)
+                              pasta, frame_inteiro=not args.drone,
+                              modelo_cinturao=modelo_cinturao)
     # Arquivo de video roda frame a frame (senao a leitura dispara e pula
     # quase todos os frames). Webcam e RTSP usam a thread de inferencia.
     inferencia = None if os.path.isfile(fonte) else InferenciaEmThread(verificador)

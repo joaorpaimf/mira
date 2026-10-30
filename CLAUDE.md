@@ -19,6 +19,7 @@ python mira_webcam.py --camera 1           # outra webcam
 python mira_webcam.py --fonte video.mp4    # arquivo ou rtsp://... (CFTV)
 python mira_webcam.py --conf 0.5 --imgsz 480 --janela 45 --modelo mira_ppe.pt
 python mira_webcam.py --modelo-maos mira_maos.pt   # também luvas e óculos (2º modelo)
+python mira_webcam.py --modelo-cinturao mira_cinturao.pt   # também cinturão (3º modelo), só em câmera de trabalho em altura
 python mira_webcam.py --drone              # DJI Neo via MediaMTX (bash drone/iniciar_servidor.sh); ver docs/drone-neo.md
 ```
 
@@ -26,11 +27,12 @@ Na janela do vídeo: `Q` sai, `S` salva foto em `registros/`, `F` alterna tela c
 
 ## Arquitetura
 
-Duas partes ligadas pelos arquivos de pesos `mira_ppe.pt` e `mira_maos.pt` (versionados no repo):
+Duas partes ligadas pelos arquivos de pesos `mira_ppe.pt`, `mira_maos.pt` e `mira_cinturao.pt` (versionados no repo; o `mira_cinturao.pt` entra depois do primeiro treino no Colab):
 
 1. **Treino** — notebooks que rodam no Google Colab (GPU T4), treinam YOLO26n (Ultralytics, 50 épocas, 640px) e baixam o `best.pt`:
    - `MIRA_treino_colab.ipynb` → `mira_ppe.pt`: dataset Construction Site Safety (Roboflow, CC BY 4.0), ids originais remapeados para 5 classes (`MAPA = {0: 0, 2: 1, 7: 2, 4: 3, 5: 4}`).
    - `MIRA_treino_maos_colab.ipynb` → `mira_maos.pt`: dataset SH17 (Kaggle via `kagglehub`, **CC BY-NC-SA 4.0, não comercial**), 4 classes (`MAPA = {9: 0, 11: 1, 8: 2, 3: 3}`), fotos reduzidas para no máximo 1280px antes do treino. É um modelo separado porque cada dataset não anota as classes do outro (misturar ensinaria que elas são fundo).
+   - `MIRA_treino_cinturao_colab.ipynb` → `mira_cinturao.pt`: dataset harness do DikshasRoom (Roboflow Universe `dikshasroom/harness-iesi6` versão 1, **CC BY 4.0**, baixado pela API com `ROBOFLOW_API_KEY` dos Secrets do Colab), 2 classes. As classes são mapeadas **pelo nome** (`POR_NOME = {"harness": 0, "Harness": 0, "No_Harness": 1, "no-harness": 1}`), porque o dataset tem nomes repetidos e a ordem no export não é garantida. Usa as divisões de treino/validação/teste do próprio dataset; antes do treino mostra recortes de cada classe para conferência.
 
 2. **Execução** — `mira_webcam.py`, script único:
    - `abrir_fonte()`: OpenCV; no Windows usa `CAP_DSHOW` para webcam (abre mais rápido), 848x480 (16:9, preenche a tela cheia) a 30 FPS. Não voltar para 1280x720: no DirectShow essa resolução só sai em YUY2 a 10 FPS (MJPG é ignorado).
@@ -46,10 +48,11 @@ Duas partes ligadas pelos arquivos de pesos `mira_ppe.pt` e `mira_maos.pt` (vers
 Os ids das classes são fixos e compartilhados entre cada notebook (`NOMES`) e o script:
 - `mira_ppe.pt`: `CAPACETE, SEM_CAPACETE, COLETE, SEM_COLETE, PESSOA = 0..4`.
 - `mira_maos.pt` (`luvas, maos, oculos, rosto` = 0..3 no notebook): no script viram `LUVAS, MAOS, OCULOS, ROSTO = 5..8`, porque `Verificador.detectar` soma `DESLOCAMENTO_MAOS = 5` às classes desse modelo.
+- `mira_cinturao.pt` (`cinturao, sem_cinturao` = 0..1 no notebook): no script viram `CINTURAO, SEM_CINTURAO = 9..10` (`DESLOCAMENTO_CINTURAO = 9`).
 
 Mudar classes no treino exige atualizar as constantes, `COR_CLASSE` e `NOME_TELA` em `mira_webcam.py`.
 
-Um EPI conta como faltando se a classe positiva não aparecer **ou** se a negativa (`sem_capacete`/`sem_colete`/`maos`) aparecer dentro da pessoa. Óculos não tem classe negativa: falta se `oculos` não aparecer. Luvas e óculos só são verificados com `--modelo-maos`; sem ele o script roda só o `mira_ppe.pt`. `rosto` não é desenhado e serve para o caso "pessoa muito perto" (conta como EPI em `avaliar_frame`).
+Um EPI conta como faltando se a classe positiva não aparecer **ou** se a negativa (`sem_capacete`/`sem_colete`/`maos`/`sem_cinturao`) aparecer dentro da pessoa. Óculos não tem classe negativa: falta se `oculos` não aparecer. Luvas e óculos só são verificados com `--modelo-maos`, e o cinturão só com `--modelo-cinturao` (as duas opções são independentes); sem elas o script roda só o `mira_ppe.pt`. Cada modelo a mais soma ~25 ms por frame no CPU. `rosto` não é desenhado e serve para o caso "pessoa muito perto" (conta como EPI em `avaliar_frame`).
 
 ## Observações
 
