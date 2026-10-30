@@ -9,6 +9,7 @@ Uso:
     python mira_webcam.py --fonte video.mp4
     python mira_webcam.py --modelo-maos mira_maos.pt   # tambem luvas e oculos
     python mira_webcam.py --modelo-cinturao mira_cinturao.pt   # tambem cinturao
+    python mira_webcam.py --epis cinturao # escolhe os EPIs cobrados (aqui so cinturao)
     python mira_webcam.py --drone         # DJI Neo via MediaMTX (ver docs/drone-neo.md)
 
 Teclas:  Q = sair   |   S = salvar foto do frame atual   |   F = tela cheia
@@ -19,6 +20,7 @@ import ctypes
 import os
 import platform
 import shutil
+import sys
 import threading
 import time
 from collections import deque
@@ -39,6 +41,15 @@ LUVAS, MAOS, OCULOS, ROSTO = 5, 6, 7, 8
 # DESLOCAMENTO_CINTURAO
 DESLOCAMENTO_CINTURAO = 9
 CINTURAO, SEM_CINTURAO = 9, 10
+
+# Nome de cada EPI (usado em --epis e na janela de abertura) e as classes dele
+EPIS = {
+    "capacete": (CAPACETE, SEM_CAPACETE),
+    "colete": (COLETE, SEM_COLETE),
+    "luvas": (LUVAS, MAOS),
+    "oculos": (OCULOS,),
+    "cinturao": (CINTURAO, SEM_CINTURAO),
+}
 
 # Cores (BGR)
 VERDE = (60, 180, 75)
@@ -93,17 +104,15 @@ def dentro(ponto, caixa, folga=0.1):
             caixa[1] - folga * h <= y <= caixa[3] + folga * h)
 
 
-def avaliar_frame(deteccoes, verificar_maos=False, frame_inteiro=True,
-                  verificar_cinturao=False):
+def avaliar_frame(deteccoes, exigidos=frozenset({"capacete", "colete"}), frame_inteiro=True):
     """
     Recebe lista de (classe, conf, caixa) e decide o status do frame.
-    Com verificar_maos, exige tambem luvas e oculos.
-    Com verificar_cinturao, exige tambem cinturao.
+    exigidos: nomes de EPIS cobrados; os outros nao sao verificados.
     Com frame_inteiro=False (drone), sem nenhuma pessoa detectada o
     resultado e SEM_PESSOA, mesmo com EPIs soltos.
     Retorna (status, faltando, pessoas)
       status: "OK", "NAO_CONFORME" ou "SEM_PESSOA"
-      faltando: set com "capacete"/"colete" (e "luvas"/"oculos"/"cinturao")
+      faltando: set com os nomes dos EPIs exigidos que faltam
       pessoas: lista de (caixa, ok, faltando) para desenhar
     """
     pessoas = [d for d in deteccoes if d[0] == PESSOA]
@@ -123,17 +132,16 @@ def avaliar_frame(deteccoes, verificar_maos=False, frame_inteiro=True,
     for _, _, caixa in pessoas:
         tem = {c for c, _, b in epis if caixa is None or dentro(centro(b), caixa)}
         faltando = set()
-        if CAPACETE not in tem or SEM_CAPACETE in tem:
+        if "capacete" in exigidos and (CAPACETE not in tem or SEM_CAPACETE in tem):
             faltando.add("capacete")
-        if COLETE not in tem or SEM_COLETE in tem:
+        if "colete" in exigidos and (COLETE not in tem or SEM_COLETE in tem):
             faltando.add("colete")
-        if verificar_maos:
-            if LUVAS not in tem or MAOS in tem:
-                faltando.add("luvas")
-            # Oculos nao tem classe negativa: falta se nao aparecer
-            if OCULOS not in tem:
-                faltando.add("oculos")
-        if verificar_cinturao and (CINTURAO not in tem or SEM_CINTURAO in tem):
+        if "luvas" in exigidos and (LUVAS not in tem or MAOS in tem):
+            faltando.add("luvas")
+        # Oculos nao tem classe negativa: falta se nao aparecer
+        if "oculos" in exigidos and OCULOS not in tem:
+            faltando.add("oculos")
+        if "cinturao" in exigidos and (CINTURAO not in tem or SEM_CINTURAO in tem):
             faltando.add("cinturao")
         resultado.append((caixa, not faltando, faltando))
         faltando_geral |= faltando
@@ -336,10 +344,14 @@ class Verificador:
     """Roda o modelo num frame e estabiliza o status com os ultimos frames."""
 
     def __init__(self, modelo, conf, imgsz, janela, modelo_maos=None,
-                 pasta="registros", frame_inteiro=True, modelo_cinturao=None):
+                 pasta="registros", frame_inteiro=True, modelo_cinturao=None,
+                 exigidos=frozenset({"capacete", "colete"})):
         self.modelo = modelo
         self.modelo_maos = modelo_maos
         self.modelo_cinturao = modelo_cinturao
+        self.exigidos = exigidos
+        # So avalia e desenha as classes dos EPIs exigidos (mais pessoa e rosto)
+        self.classes = {PESSOA, ROSTO}.union(*(EPIS[e] for e in exigidos))
         self.conf = conf
         self.imgsz = imgsz
         self.frame_inteiro = frame_inteiro
@@ -366,10 +378,9 @@ class Verificador:
             deteccoes += self.detectar(self.modelo_maos, frame, DESLOCAMENTO_MAOS)
         if self.modelo_cinturao is not None:
             deteccoes += self.detectar(self.modelo_cinturao, frame, DESLOCAMENTO_CINTURAO)
+        deteccoes = [d for d in deteccoes if d[0] in self.classes]
 
-        status, faltando, pessoas = avaliar_frame(deteccoes, self.modelo_maos is not None,
-                                                  self.frame_inteiro,
-                                                  self.modelo_cinturao is not None)
+        status, faltando, pessoas = avaliar_frame(deteccoes, self.exigidos, self.frame_inteiro)
         historico = self.historico
         historico.append((status, frozenset(faltando)))
 
@@ -510,6 +521,9 @@ def main():
                     help="modelo de luvas e oculos (ex.: mira_maos.pt); sem ele verifica so capacete e colete")
     ap.add_argument("--modelo-cinturao", default=None,
                     help="modelo de cinturao (ex.: mira_cinturao.pt); use so em camera de trabalho em altura")
+    ap.add_argument("--epis", default=None,
+                    help="EPIs cobrados, separados por virgula: " + ",".join(EPIS) +
+                         " (sem a opcao: capacete,colete e os dos --modelo-* passados)")
     ap.add_argument("--camera", default="0", help="indice da webcam (0, 1, ...)")
     ap.add_argument("--fonte", default=None, help="video ou stream (ex.: RTSP de CFTV)")
     ap.add_argument("--drone", action="store_true",
@@ -521,6 +535,30 @@ def main():
                     help="frames usados para confirmar o status (evita piscar; 45 = 1,5 s a 30 FPS)")
     args = ap.parse_args()
 
+    if args.epis is None:
+        # Sem --epis, como antes: cada modelo extra passado liga os EPIs dele
+        exigidos = {"capacete", "colete"}
+        if args.modelo_maos:
+            exigidos |= {"luvas", "oculos"}
+        if args.modelo_cinturao:
+            exigidos.add("cinturao")
+    else:
+        exigidos = {e.strip() for e in args.epis.split(",") if e.strip()}
+        if not exigidos:
+            ap.error("--epis vazio; use " + ",".join(EPIS))
+        desconhecidos = exigidos - set(EPIS)
+        if desconhecidos:
+            ap.error("EPI desconhecido em --epis: " + ", ".join(sorted(desconhecidos)) +
+                     "; use " + ",".join(EPIS))
+        # Com --epis, cada modelo extra so carrega se algum EPI dele for cobrado
+        args.modelo_maos = ((args.modelo_maos or "mira_maos.pt")
+                            if exigidos & {"luvas", "oculos"} else None)
+        args.modelo_cinturao = ((args.modelo_cinturao or "mira_cinturao.pt")
+                                if "cinturao" in exigidos else None)
+        for arquivo in (args.modelo, args.modelo_maos, args.modelo_cinturao):
+            if arquivo and not os.path.exists(arquivo):
+                ap.error("arquivo do modelo nao encontrado: " + arquivo)
+
     modelo = carregar_modelo(args.modelo, args.imgsz)
     modelo_maos = carregar_modelo(args.modelo_maos, args.imgsz) if args.modelo_maos else None
     modelo_cinturao = (carregar_modelo(args.modelo_cinturao, args.imgsz)
@@ -529,13 +567,13 @@ def main():
     cap = abrir_fonte(fonte)
     # No drone o MIRA costuma ser ligado antes da live: espera em vez de sair
     if not cap.isOpened() and not args.drone:
-        print("Nao consegui abrir a camera/fonte. Tente --camera 1")
-        return
+        # Codigo 1 para a janela de abertura saber que deu errado
+        sys.exit("Nao consegui abrir a camera/fonte. Tente --camera 1")
 
     pasta = os.path.join("registros", "drone") if args.drone else "registros"
     verificador = Verificador(modelo, args.conf, args.imgsz, args.janela, modelo_maos,
                               pasta, frame_inteiro=not args.drone,
-                              modelo_cinturao=modelo_cinturao)
+                              modelo_cinturao=modelo_cinturao, exigidos=frozenset(exigidos))
     # Arquivo de video roda frame a frame (senao a leitura dispara e pula
     # quase todos os frames). Webcam e RTSP usam a thread de inferencia.
     inferencia = None if os.path.isfile(fonte) else InferenciaEmThread(verificador)

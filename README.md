@@ -34,7 +34,9 @@ Fontes de vídeo aceitas:
 
 ```
 mira/
-├── mira_webcam.py                 # o programa (script único)
+├── MIRA.bat                       # abre a janela do MIRA (duplo clique)
+├── mira_interface.py              # a janela de abertura (escolhe EPIs e câmera)
+├── mira_webcam.py                 # o programa (verificação e vídeo)
 ├── mira_ppe.pt                    # modelo treinado: capacete, colete e pessoa
 ├── mira_maos.pt                   # modelo treinado: luvas e óculos (opcional, --modelo-maos)
 ├── mira_cinturao.pt               # modelo treinado: cinturão (opcional, --modelo-cinturao)
@@ -133,6 +135,25 @@ Das próximas vezes, abre em ~10 s.
 
 ## 4. Como usar
 
+### 4.1 Pela janela (MIRA.bat)
+
+Dê **dois cliques no `MIRA.bat`**, na pasta do projeto. Abre a janela de abertura:
+
+1. **O que verificar:** marque os EPIs que essa câmera vai cobrar, em qualquer combinação (só cinturão, colete e óculos, os cinco...). Capacete e colete já vêm marcados. Um EPI fica cinza, com "(falta ...)", se o arquivo do modelo dele não estiver na pasta.
+2. **Câmera:** escolha uma:
+   - **Webcam nº:** 0 é a do notebook; 1, 2... são as USB.
+   - **Arquivo de vídeo:** use **Procurar...** para escolher o arquivo.
+   - **Câmera de rede:** o endereço `rtsp://usuario:senha@IP:554/...` da câmera.
+   - **Drone pelo celular (OBS), câmera nº:** o número da câmera virtual do OBS (seção 6.1).
+   - **Drone por RTMP:** o servidor de vídeo precisa estar ligado antes (seção 6.2).
+3. Clique em **Iniciar**. O vídeo abre em tela cheia, com as teclas de sempre (Q fecha, F sai da tela cheia). Enquanto ele está aberto, a janela mostra o que o MIRA está fazendo. Na primeira vez com um EPI novo, a preparação do modelo leva até 1 min.
+
+Se der algum problema (câmera que não abre, por exemplo), a janela mostra a mensagem de erro. Ela abre uma câmera por vez; para várias ao mesmo tempo, use a linha de comando, um PowerShell por câmera.
+
+**Atalho na área de trabalho:** botão direito no `MIRA.bat` → **Mostrar mais opções** → **Enviar para** → **Área de trabalho (criar atalho)**.
+
+### 4.2 Pela linha de comando
+
 Sempre a partir da pasta do projeto (`cd C:\mira`):
 
 ```
@@ -140,21 +161,23 @@ Sempre a partir da pasta do projeto (`cd C:\mira`):
 .\venv\Scripts\python.exe mira_webcam.py --camera 1             # outra webcam (USB)
 .\venv\Scripts\python.exe mira_webcam.py --fonte C:\videos\obra.mp4      # arquivo de vídeo
 .\venv\Scripts\python.exe mira_webcam.py --fonte rtsp://usuario:senha@IP:554/...   # câmera RTSP
-.\venv\Scripts\python.exe mira_webcam.py --fonte rtsp://... --modelo-cinturao mira_cinturao.pt   # também cinturão (trabalho em altura)
+.\venv\Scripts\python.exe mira_webcam.py --fonte rtsp://... --epis capacete,colete,cinturao   # escolhe os EPIs cobrados
+.\venv\Scripts\python.exe mira_webcam.py --fonte rtsp://... --epis cinturao   # só cinturão (trabalho em altura)
 ```
 
-### Opções
+#### Opções
 
 | Opção | Padrão | O que faz |
 |---|---|---|
 | `--camera N` | `0` | Índice da webcam (0, 1, 2...). |
 | `--fonte X` | | Arquivo de vídeo, endereço `rtsp://`, ou número de câmera. |
+| `--epis X,Y` | `capacete,colete` | EPIs cobrados, separados por vírgula: `capacete`, `colete`, `luvas`, `oculos`, `cinturao`. Só carrega os modelos necessários. Sem a opção, cobra capacete e colete, mais os EPIs dos `--modelo-maos`/`--modelo-cinturao` passados. |
 | `--conf 0.5` | `0.35` | Confiança mínima. Mais alto = menos alarme falso, mas pode deixar passar EPI. |
 | `--imgsz 416` | `480` | Tamanho da imagem no modelo. Menor = mais rápido e menos preciso. |
 | `--janela 45` | `45` | Quantos quadros precisam concordar antes de mudar o status (45 ≈ 1,5 s). |
-| `--modelo X.pt` | `mira_ppe.pt` | Arquivo do modelo de capacete e colete. |
-| `--modelo-maos X.pt` | | Também verifica luvas e óculos (precisa do `mira_maos.pt`). |
-| `--modelo-cinturao X.pt` | | Também verifica o cinturão (precisa do `mira_cinturao.pt`). Use só em câmeras que filmam trabalho em altura (seção 8.4). Pode ser combinada com `--modelo-maos`. |
+| `--modelo X.pt` | `mira_ppe.pt` | Arquivo do modelo de capacete, colete e pessoa (carrega sempre). |
+| `--modelo-maos X.pt` | | Sem `--epis`: também verifica luvas e óculos. Com `--epis`: só diz qual arquivo usar (padrão `mira_maos.pt`). |
+| `--modelo-cinturao X.pt` | | Sem `--epis`: também verifica o cinturão. Com `--epis`: só diz qual arquivo usar (padrão `mira_cinturao.pt`). Use o cinturão só em câmeras que filmam trabalho em altura (seção 8.4). |
 | `--drone` | | Modo drone (seção 6). |
 
 ### Teclas (na janela do vídeo)
@@ -344,14 +367,15 @@ Execute tudo e baixe o novo `mira_maos.pt` (~2 h).
 - Linha 35: `LUVAS, MAOS, OCULOS, ROSTO, BOTA, PE = 5, 6, 7, 8, 9, 10`
 - `COR_CLASSE` (linha 45): `BOTA: VERDE, PE: VERMELHO`
 - `NOME_TELA` (linha 56): `BOTA: "bota", PE: "pe SEM bota"`
-- `avaliar_frame()` (linha 119), junto das luvas:
+- `EPIS` (linha 46): `"bota": (BOTA, PE)`
+- `avaliar_frame()` (linha 139), junto das luvas:
   ```python
-  if BOTA not in tem or PE in tem:
+  if "bota" in exigidos and (BOTA not in tem or PE in tem):
       faltando.add("bota")
   ```
-- Hoje `verificar_maos` liga luvas **e** óculos juntos. Para exigir só bota e colete, separe com uma opção nova (ex.: `--itens capacete,colete,bota`) ou um parâmetro próprio para bota.
+- `mira_interface.py`, lista `EPIS` (linha 20): `("bota", "Bota", "mira_maos.pt", "câmera que vê o corpo inteiro")`, para a bota aparecer na janela.
 
-**3. Rode:** `.\venv\Scripts\python.exe mira_webcam.py --modelo-maos mira_maos.pt`
+**3. Rode:** marque **Bota** na janela, ou `.\venv\Scripts\python.exe mira_webcam.py --epis capacete,colete,bota`
 
 **Cuidados:**
 - **Enquadramento:** a câmera precisa ver os pés. A pessoa deve aparecer de corpo inteiro; muito perto, os pés saem do quadro e a bota "falta".
