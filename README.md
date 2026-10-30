@@ -34,16 +34,24 @@ Fontes de vídeo aceitas:
 
 ```
 mira/
-├── mira_webcam.py                 # o programa (script único)
+├── MIRA.bat                       # abre a janela do MIRA (duplo clique)
+├── mira_interface.py              # a janela de abertura (escolhe EPIs e câmera)
+├── mira_webcam.py                 # o programa (verificação e vídeo)
 ├── mira_ppe.pt                    # modelo treinado: capacete, colete e pessoa
 ├── mira_maos.pt                   # modelo treinado: luvas e óculos (opcional, --modelo-maos)
+├── mira_cinturao.pt               # modelo treinado: cinturão (opcional, --modelo-cinturao)
 ├── requirements.txt               # pacotes Python
 ├── MIRA_treino_colab.ipynb        # treino do mira_ppe.pt (Google Colab)
 ├── MIRA_treino_maos_colab.ipynb   # treino do mira_maos.pt (luvas, óculos), opcional
+├── MIRA_treino_cinturao_colab.ipynb  # treino do mira_cinturao.pt (cinturão), opcional
 ├── drone/
 │   ├── iniciar_servidor.sh        # liga o servidor de vídeo (drone com controle RC-N3)
 │   ├── simular_drone.sh           # simula o drone com um vídeo, para testes
 │   └── .gitignore
+├── marca/
+│   ├── mira-logo.png              # logo da janela de abertura
+│   ├── mira.ico                   # ícone da janela e do atalho
+│   └── mira-simbolo-barra.png     # símbolo na barra de cima do vídeo
 ├── docs/
 │   ├── drone-neo.md               # detalhes do caminho por RTMP (drone com controle)
 │   ├── escopo-mvp.md              # escopo e decisões do MVP
@@ -131,6 +139,25 @@ Das próximas vezes, abre em ~10 s.
 
 ## 4. Como usar
 
+### 4.1 Pela janela (MIRA.bat)
+
+Dê **dois cliques no `MIRA.bat`**, na pasta do projeto. Abre a janela de abertura:
+
+1. **O que verificar:** marque os EPIs que essa câmera vai cobrar, em qualquer combinação (só cinturão, colete e óculos, os cinco...). Capacete e colete já vêm marcados. Um EPI fica cinza, com "(falta ...)", se o arquivo do modelo dele não estiver na pasta.
+2. **Câmera:** escolha uma:
+   - **Webcam nº:** 0 é a do notebook; 1, 2... são as USB.
+   - **Arquivo de vídeo:** use **Procurar...** para escolher o arquivo.
+   - **Câmera de rede:** o endereço `rtsp://usuario:senha@IP:554/...` da câmera.
+   - **Drone pelo celular (OBS), câmera nº:** o número da câmera virtual do OBS (seção 6.1).
+   - **Drone por RTMP:** o servidor de vídeo precisa estar ligado antes (seção 6.2).
+3. Clique em **Iniciar**. O vídeo abre em tela cheia, com as teclas de sempre (Q fecha, F sai da tela cheia). Enquanto ele está aberto, a janela mostra o que o MIRA está fazendo. Na primeira vez com um EPI novo, a preparação do modelo leva até 1 min.
+
+Se der algum problema (câmera que não abre, por exemplo), a janela mostra a mensagem de erro. Ela abre uma câmera por vez; para várias ao mesmo tempo, use a linha de comando, um PowerShell por câmera.
+
+**Atalho na área de trabalho:** botão direito no `MIRA.bat` → **Mostrar mais opções** → **Enviar para** → **Área de trabalho (criar atalho)**. Para o atalho ficar com o ícone do MIRA: botão direito no atalho → **Propriedades** → **Alterar ícone...** → **Procurar...** → `marca\mira.ico` → **OK**. O próprio `MIRA.bat` não aceita ícone; só o atalho.
+
+### 4.2 Pela linha de comando
+
 Sempre a partir da pasta do projeto (`cd C:\mira`):
 
 ```
@@ -138,19 +165,23 @@ Sempre a partir da pasta do projeto (`cd C:\mira`):
 .\venv\Scripts\python.exe mira_webcam.py --camera 1             # outra webcam (USB)
 .\venv\Scripts\python.exe mira_webcam.py --fonte C:\videos\obra.mp4      # arquivo de vídeo
 .\venv\Scripts\python.exe mira_webcam.py --fonte rtsp://usuario:senha@IP:554/...   # câmera RTSP
+.\venv\Scripts\python.exe mira_webcam.py --fonte rtsp://... --epis capacete,colete,cinturao   # escolhe os EPIs cobrados
+.\venv\Scripts\python.exe mira_webcam.py --fonte rtsp://... --epis cinturao   # só cinturão (trabalho em altura)
 ```
 
-### Opções
+#### Opções
 
 | Opção | Padrão | O que faz |
 |---|---|---|
 | `--camera N` | `0` | Índice da webcam (0, 1, 2...). |
 | `--fonte X` | | Arquivo de vídeo, endereço `rtsp://`, ou número de câmera. |
+| `--epis X,Y` | `capacete,colete` | EPIs cobrados, separados por vírgula: `capacete`, `colete`, `luvas`, `oculos`, `cinturao`. Só carrega os modelos necessários. Sem a opção, cobra capacete e colete, mais os EPIs dos `--modelo-maos`/`--modelo-cinturao` passados. |
 | `--conf 0.5` | `0.35` | Confiança mínima. Mais alto = menos alarme falso, mas pode deixar passar EPI. |
 | `--imgsz 416` | `480` | Tamanho da imagem no modelo. Menor = mais rápido e menos preciso. |
 | `--janela 45` | `45` | Quantos quadros precisam concordar antes de mudar o status (45 ≈ 1,5 s). |
-| `--modelo X.pt` | `mira_ppe.pt` | Arquivo do modelo de capacete e colete. |
-| `--modelo-maos X.pt` | | Também verifica luvas e óculos (precisa do `mira_maos.pt`). |
+| `--modelo X.pt` | `mira_ppe.pt` | Arquivo do modelo de capacete, colete e pessoa (carrega sempre). |
+| `--modelo-maos X.pt` | | Sem `--epis`: também verifica luvas e óculos. Com `--epis`: só diz qual arquivo usar (padrão `mira_maos.pt`). |
+| `--modelo-cinturao X.pt` | | Sem `--epis`: também verifica o cinturão. Com `--epis`: só diz qual arquivo usar (padrão `mira_cinturao.pt`). Use o cinturão só em câmeras que filmam trabalho em altura (seção 8.4). |
 | `--drone` | | Modo drone (seção 6). |
 
 ### Teclas (na janela do vídeo)
@@ -301,8 +332,10 @@ Duas partes, ligadas pelo arquivo do modelo (`.pt`):
 | | 1 | 6 `MAOS` | mão sem luva |
 | | 2 | 7 `OCULOS` | óculos |
 | | 3 | 8 `ROSTO` | rosto |
+| `mira_cinturao.pt` | 0 | 9 `CINTURAO` | cinturão |
+| | 1 | 10 `SEM_CINTURAO` | sem cinturão |
 
-As classes do `mira_maos.pt` ganham +5 no script (`DESLOCAMENTO_MAOS`), para não colidir com as do primeiro modelo.
+As classes do `mira_maos.pt` ganham +5 no script (`DESLOCAMENTO_MAOS`) e as do `mira_cinturao.pt` ganham +9 (`DESLOCAMENTO_CINTURAO`), para não colidir com as do primeiro modelo.
 
 Um EPI conta como **faltando** se a classe positiva não aparecer dentro da pessoa **ou** se a negativa aparecer (ex.: `SEM_CAPACETE`).
 
@@ -338,14 +371,15 @@ Execute tudo e baixe o novo `mira_maos.pt` (~2 h).
 - Linha 35: `LUVAS, MAOS, OCULOS, ROSTO, BOTA, PE = 5, 6, 7, 8, 9, 10`
 - `COR_CLASSE` (linha 45): `BOTA: VERDE, PE: VERMELHO`
 - `NOME_TELA` (linha 56): `BOTA: "bota", PE: "pe SEM bota"`
-- `avaliar_frame()` (linha 119), junto das luvas:
+- `EPIS` (linha 46): `"bota": (BOTA, PE)`
+- `avaliar_frame()` (linha 139), junto das luvas:
   ```python
-  if BOTA not in tem or PE in tem:
+  if "bota" in exigidos and (BOTA not in tem or PE in tem):
       faltando.add("bota")
   ```
-- Hoje `verificar_maos` liga luvas **e** óculos juntos. Para exigir só bota e colete, separe com uma opção nova (ex.: `--itens capacete,colete,bota`) ou um parâmetro próprio para bota.
+- `mira_interface.py`, lista `EPIS` (linha 20): `("bota", "Bota", "mira_maos.pt", "câmera que vê o corpo inteiro")`, para a bota aparecer na janela.
 
-**3. Rode:** `.\venv\Scripts\python.exe mira_webcam.py --modelo-maos mira_maos.pt`
+**3. Rode:** marque **Bota** na janela, ou `.\venv\Scripts\python.exe mira_webcam.py --epis capacete,colete,bota`
 
 **Cuidados:**
 - **Enquadramento:** a câmera precisa ver os pés. A pessoa deve aparecer de corpo inteiro; muito perto, os pés saem do quadro e a bota "falta".
@@ -353,6 +387,29 @@ Execute tudo e baixe o novo `mira_maos.pt` (~2 h).
 - **Licença:** o SH17 é **CC BY-NC-SA 4.0, só uso não comercial**.
 - **Por que não juntar tudo num modelo só:** cada dataset não anota as classes do outro. Misturar ensinaria ao modelo que bota (ou capacete) é "fundo".
 - **Testar sem câmera:** `--fonte video.mp4` com um vídeo que mostre pessoas com e sem bota.
+
+### 8.4 Cinturão
+
+O cinturão é um **terceiro modelo** (`mira_cinturao.pt`), ligado com `--modelo-cinturao`. Ele é independente do `--modelo-maos`: uma câmera pode cobrar só capacete, colete e cinturão.
+
+**Treinar (uns 30 a 40 min):**
+
+1. Crie uma conta grátis em [roboflow.com](https://roboflow.com) e copie a chave em **Settings → API Keys** (Private API Key).
+2. Abra `MIRA_treino_cinturao_colab.ipynb` no [Google Colab](https://colab.research.google.com) (Arquivo → Fazer upload de notebook).
+3. **Ambiente de execução → Alterar o tipo → GPU T4 → Salvar**.
+4. No Colab, ícone de **chave** (Secrets) na barra da esquerda: crie `ROBOFLOW_API_KEY` com a chave e ligue o acesso do notebook.
+5. **Ambiente de execução → Executar tudo**.
+6. Na seção 5 do notebook, **olhe os recortes** de `cinturao` e `sem_cinturao` antes de deixar o treino seguir. Se não mostrarem o que o nome diz, pare.
+7. O `mira_cinturao.pt` é baixado. Coloque-o na pasta do projeto. Se for um retreino, **apague a pasta `mira_cinturao_openvino_model/`**.
+
+**Rode:** `.\venv\Scripts\python.exe mira_webcam.py --modelo-cinturao mira_cinturao.pt`
+
+**Cuidados:**
+- **Só em câmera de trabalho em altura:** o MIRA não sabe se a pessoa está no chão ou no alto. Com a opção ligada, quem está no chão sem cinturão aparece como NÃO CONFORME.
+- **Cinturão escondido** (por baixo do colete ou da roupa, ou pessoa de costas) conta como "falta cinturão".
+- **Distância:** o dataset tem mais fotos de perto e de meia distância. Antes de ligar numa câmera de longe ou no drone, teste com um vídeo dela (`--fonte`).
+- **Velocidade:** cada modelo a mais soma ~25 ms por quadro no processador. Com mais modelos, a confirmação do status demora mais, porque a `--janela` conta quadros analisados.
+- **Dataset:** [harness, do DikshasRoom](https://universe.roboflow.com/dikshasroom/harness-iesi6) (Roboflow Universe), CC BY 4.0. As fotos vêm esticadas para 640x640, então a nota do Colab pode ser melhor que o acerto na câmera real.
 
 ---
 
@@ -471,7 +528,9 @@ Detalhes em [docs/drone-neo.md](docs/drone-neo.md).
 
 - O modelo foi treinado com fotos de obra tiradas do chão e de longe. Erra mais de muito perto e vendo de cima (drone).
 - Luvas e óculos só são verificados com `--modelo-maos mira_maos.pt`. Esse modelo acerta menos que o de capacete e colete (mAP50-95: luvas 0,32, óculos 0,31).
+- O cinturão só é verificado com `--modelo-cinturao mira_cinturao.pt`, e só deve ser ligado em câmeras de trabalho em altura (seção 8.4). mAP50-95 no teste: cinturão 0,50, sem cinturão 0,58 (medido em só 8 caixas). No teste ele achou só 3 de cada 4 cinturões (recall 0,75).
 - **YOLO26 / Ultralytics: AGPL-3.0.** Serve para testes e demonstração; uso comercial precisa de licença da Ultralytics.
 - **Dataset Construction Site Safety** (Roboflow): CC BY 4.0.
 - **Dataset SH17** (Kaggle): **CC BY-NC-SA 4.0, uso não comercial**.
+- **Dataset harness** ([DikshasRoom, Roboflow Universe](https://universe.roboflow.com/dikshasroom/harness-iesi6)): CC BY 4.0. Uso comercial permitido, com crédito ao autor.
 - scrcpy (Apache 2.0), OBS Studio (GPL-2.0) e MediaMTX (MIT) são programas externos, instalados à parte.
