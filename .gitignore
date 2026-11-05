@@ -3,3 +3,4 @@ registros/
 *_openvino_model/
 __pycache__/
 portal.json
+rostos/

@@ -218,7 +218,10 @@ def desenhar_caixa(frame, caixa, cor, texto, espessura=2):
                 0.55, BRANCO, 1, cv2.LINE_AA)
 
 
-def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verificacao de EPI"):
+def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verificacao de EPI",
+                    nomes=()):
+    """nomes: pessoas reconhecidas sem caixa propria (frame inteiro como uma
+    pessoa, caso da webcam de perto); vao depois do detalhe."""
     h, w = frame.shape[:2]
     if status == "OK":
         cor, texto = VERDE, "CONFORME"
@@ -226,6 +229,8 @@ def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verific
     elif status == "NAO_CONFORME":
         cor, texto = VERMELHO, "NAO CONFORME"
         detalhe = "Falta: " + ", ".join(sorted(faltando))
+        if nomes:
+            detalhe += " | " + ", ".join(sorted(nomes))
     elif status == "VERIFICANDO":
         cor, texto = AMARELO, "VERIFICANDO..."
         detalhe = "Analisando a imagem"
@@ -283,11 +288,20 @@ class Registro:
         self.momento = None  # arquivo de video: segundos do quadro sendo analisado
         os.makedirs(os.path.join(pasta, "fotos"), exist_ok=True)
         self.csv = os.path.join(pasta, "verificacoes.csv")
+        cabecalho = ["data_hora", "status", "faltando", "foto", "pessoas"]
         if not os.path.exists(self.csv):
             with open(self.csv, "w", newline="", encoding="utf-8") as f:
-                csv.writer(f).writerow(["data_hora", "status", "faltando", "foto"])
+                csv.writer(f).writerow(cabecalho)
+        else:
+            # CSV de antes da coluna pessoas: reescreve com a coluna vazia
+            with open(self.csv, newline="", encoding="utf-8") as f:
+                linhas = list(csv.reader(f))
+            if linhas and linhas[0] == cabecalho[:4]:
+                with open(self.csv, "w", newline="", encoding="utf-8") as f:
+                    csv.writer(f).writerows([cabecalho] + [l + [""] for l in linhas[1:]])
 
-    def salvar(self, status, faltando, frame):
+    def salvar(self, status, faltando, frame, pessoas=()):
+        """pessoas: nomes reconhecidos (confirmados) entre quem esta sem EPI."""
         agora = datetime.now()
         foto = ""
         if status == "NAO_CONFORME":
@@ -296,10 +310,190 @@ class Registro:
             cv2.imwrite(foto, frame)
         with open(self.csv, "a", newline="", encoding="utf-8") as f:
             csv.writer(f).writerow([agora.strftime("%Y-%m-%d %H:%M:%S"), status,
-                                    "|".join(sorted(faltando)), foto])
-        print(f"[{agora:%H:%M:%S}] {status} {', '.join(sorted(faltando))}")
+                                    "|".join(sorted(faltando)), foto,
+                                    "|".join(sorted(pessoas))])
+        quem = f" ({', '.join(sorted(pessoas))})" if pessoas else ""
+        print(f"[{agora:%H:%M:%S}] {status} {', '.join(sorted(faltando))}{quem}")
         if self.envio:
-            self.envio.enfileirar(status, faltando, agora, self.momento)
+            self.envio.enfileirar(status, faltando, agora, self.momento, pessoas)
+
+
+# Reconhecimento facial: modelos do OpenCV Zoo (YuNet acha o rosto, SFace tira
+# a assinatura). Cadastro em rostos/<Nome>/ (fotos, fora do git).
+PASTA_MODELOS_ROSTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "modelos_rosto")
+LIMIAR_ROSTO = 0.363  # similaridade de cosseno recomendada pelo SFace
+MIN_VEZES_NOME = 3    # o nome so vai no evento se reconhecido 3 vezes na janela
+
+
+def ler_imagem(caminho):
+    """cv2.imread nao abre caminho com acento no Windows (ex.: rostos/Joao com til)."""
+    try:
+        return cv2.imdecode(np.fromfile(caminho, np.uint8), cv2.IMREAD_COLOR)
+    except (OSError, ValueError):
+        return None
+
+
+class Rostos:
+    """Reconhece as pessoas cadastradas. Fotos e assinaturas ficam so no
+    notebook; para o portal vai so o nome."""
+
+    def __init__(self, cadastro, detector, reconhecedor):
+        self.cadastro = cadastro  # lista de (nome, assinatura)
+        self.detector = detector
+        self.reconhecedor = reconhecedor
+
+    def _achar(self, img):
+        h, w = img.shape[:2]
+        self.detector.setInputSize((w, h))
+        _, faces = self.detector.detect(img)
+        return [] if faces is None else list(faces)
+
+    def _assinatura(self, img, face):
+        return self.reconhecedor.feature(self.reconhecedor.alignCrop(img, face))
+
+    def quem(self, frame, caixa=None):
+        """Nome da pessoa cadastrada mais parecida com um rosto da caixa (ou do
+        frame inteiro, com caixa None), ou None."""
+        img = frame
+        if caixa is not None:
+            h, w = frame.shape[:2]
+            x1, y1 = max(int(caixa[0]), 0), max(int(caixa[1]), 0)
+            x2, y2 = min(int(caixa[2]), w), min(int(caixa[3]), h)
+            if x2 - x1 < 20 or y2 - y1 < 20:
+                return None
+            img = frame[y1:y2, x1:x2]
+        melhor_nome, melhor = None, LIMIAR_ROSTO
+        for face in self._achar(img):
+            assinatura = self._assinatura(img, face)
+            for nome, cadastrada in self.cadastro:
+                s = self.reconhecedor.match(assinatura, cadastrada, cv2.FaceRecognizerSF_FR_COSINE)
+                if s >= melhor:
+                    melhor_nome, melhor = nome, s
+        return melhor_nome
+
+
+def carregar_rostos(pasta="rostos"):
+    """Le rostos/<Nome>/* (uma pasta por pessoa). Sem ninguem cadastrado, None."""
+    if not os.path.isdir(pasta):
+        return None
+    pessoas = sorted(n for n in os.listdir(pasta) if os.path.isdir(os.path.join(pasta, n)))
+    if not pessoas:
+        return None
+    yunet = os.path.join(PASTA_MODELOS_ROSTO, "yunet.onnx")
+    sface = os.path.join(PASTA_MODELOS_ROSTO, "sface.onnx")
+    if not (os.path.exists(yunet) and os.path.exists(sface)):
+        print("Rostos: faltam os modelos em modelos_rosto/; reconhecimento desligado")
+        return None
+    rostos = Rostos([], cv2.FaceDetectorYN.create(yunet, "", (320, 320), 0.8),
+                    cv2.FaceRecognizerSF.create(sface, ""))
+    for nome in pessoas:
+        fotos = 0
+        for arquivo in sorted(os.listdir(os.path.join(pasta, nome))):
+            caminho = os.path.join(pasta, nome, arquivo)
+            img = ler_imagem(caminho) if os.path.isfile(caminho) else None
+            if img is None:
+                continue
+            # Foto de celular (4000 px) fica lenta e nao melhora a assinatura
+            escala = 1280 / max(img.shape[:2])
+            if escala < 1:
+                img = cv2.resize(img, None, fx=escala, fy=escala)
+            faces = rostos._achar(img)
+            if not faces:
+                print(f"Rostos: sem rosto na foto {nome}/{arquivo}")
+                continue
+            maior = max(faces, key=lambda f: f[2] * f[3])
+            rostos.cadastro.append((nome, rostos._assinatura(img, maior)))
+            fotos += 1
+        print(f"Rostos: {nome} cadastrado com {fotos} foto(s)")
+    if not rostos.cadastro:
+        print("Rostos: nenhuma foto com rosto em rostos/; reconhecimento desligado")
+        return None
+    return rostos
+
+
+def sobreposicao(a, b):
+    """Intersecao sobre uniao de duas caixas xyxy."""
+    x1, y1 = max(a[0], b[0]), max(a[1], b[1])
+    x2, y2 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0, x2 - x1) * max(0, y2 - y1)
+    uniao = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / uniao if uniao > 0 else 0.0
+
+
+class RostosEmThread:
+    """
+    Reconhece os rostos numa thread propria. Cada rosto leva ~0,2 s no CPU;
+    na thread do EPI, a verificacao cairia para ~4 FPS durante o NAO_CONFORME.
+    Fica so com o pedido mais recente (os que chegam com ela ocupada sao
+    descartados). Guarda cada nome reconhecido com a hora do frame.
+    """
+
+    VALIDADE = 1.0     # s: resultado mais velho que isso nao vai para o desenho
+    MEMORIA = 300      # s: nomes vistos guardados para a confirmacao
+
+    def __init__(self, rostos):
+        self.rostos = rostos
+        self.lock = threading.Lock()
+        self.novo_pedido = threading.Event()
+        self.pedido = None   # (hora, frame, caixas)
+        self.vistos = []     # (hora do frame, nome)
+        self.ultimo = (0.0, [])  # (hora, [(caixa, nome)])
+        self.rodando = True
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def enviar(self, frame, caixas):
+        """Pede o reconhecimento das caixas (None = frame inteiro) sem esperar.
+        Copia o frame, porque o loop principal desenha por cima dele."""
+        with self.lock:
+            self.pedido = (time.time(), frame.copy(), caixas)
+        self.novo_pedido.set()
+
+    def nomes_desde(self, inicio):
+        """Nomes reconhecidos MIN_VEZES_NOME vezes ou mais em frames desde inicio."""
+        with self.lock:
+            vistos = [n for hora, n in self.vistos if hora >= inicio]
+        return {n for n in vistos if vistos.count(n) >= MIN_VEZES_NOME}
+
+    def nome_da_caixa(self, caixa):
+        """Nome do ultimo resultado para a caixa mais parecida (ou None)."""
+        with self.lock:
+            hora, resultado = self.ultimo
+        if time.time() - hora > self.VALIDADE:
+            return None
+        if caixa is None:
+            return next((n for c, n in resultado if c is None), None)
+        melhor_nome, melhor = None, 0.3
+        for c, n in resultado:
+            if c is not None and sobreposicao(c, caixa) >= melhor:
+                melhor_nome, melhor = n, sobreposicao(c, caixa)
+        return melhor_nome
+
+    def zerar(self):
+        with self.lock:
+            self.pedido = None
+            self.vistos = []
+            self.ultimo = (0.0, [])
+
+    def parar(self):
+        self.rodando = False
+        self.novo_pedido.set()
+        self.thread.join()
+
+    def _loop(self):
+        while self.rodando:
+            self.novo_pedido.wait()
+            self.novo_pedido.clear()
+            with self.lock:
+                pedido, self.pedido = self.pedido, None
+            if pedido is None:
+                continue
+            hora, frame, caixas = pedido
+            resultado = [(c, self.rostos.quem(frame, c)) for c in caixas]
+            with self.lock:
+                self.ultimo = (hora, resultado)
+                self.vistos = [v for v in self.vistos if hora - v[0] < self.MEMORIA]
+                self.vistos += [(hora, n) for _, n in resultado if n]
 
 
 def carregar_portal(caminho="portal.json"):
@@ -382,18 +576,20 @@ class EnvioPortal:
     def _chave(self, fonte):
         return self.cameras.get(fonte) or self.cameras.get("padrao")
 
-    def enfileirar(self, status, faltando, quando, momento=None):
+    def enfileirar(self, status, faltando, quando, momento=None, pessoas=()):
         if not self.ligado:
             return
         if self.video:
             item = {"tipo": "video", "video": self.video,
                     "evento": {"id_local": str(uuid.uuid4()),
                                "momento_s": round(momento or 0.0, 1),
-                               "status": status, "faltando": sorted(faltando)}}
+                               "status": status, "faltando": sorted(faltando),
+                               "pessoas": sorted(pessoas)}}
         else:
             item = {"tipo": "camera", "fonte": self.fonte, "id_local": str(uuid.uuid4()),
                     "data_hora": quando.astimezone().isoformat(timespec="seconds"),
-                    "status": status, "faltando": sorted(faltando)}
+                    "status": status, "faltando": sorted(faltando),
+                    "pessoas": sorted(pessoas)}
         self._por_na_fila(item)
 
     def enfileirar_arquivo(self, caminho):
@@ -452,7 +648,9 @@ class EnvioPortal:
                     corpo = {k: evento[k] for k in ("video", "evento") if k in evento}
                 else:
                     chave = self._chave(evento["fonte"])
-                    corpo = {k: evento[k] for k in ("id_local", "data_hora", "status", "faltando")}
+                    # Item da fila de antes do reconhecimento facial vai sem pessoas
+                    corpo = {k: evento[k] for k in ("id_local", "data_hora", "status",
+                                                    "faltando", "pessoas") if k in evento}
                 if chave is None:
                     self.parado = True
                     origem = "de video" if tipo == "video" else f"da fonte {evento['fonte']}"
@@ -654,8 +852,10 @@ class Verificador:
 
     def __init__(self, modelo, conf, imgsz, janela, modelo_maos=None,
                  pasta="registros", frame_inteiro=True, modelo_cinturao=None,
-                 exigidos=frozenset({"capacete", "colete"}), conf_epi=0.5):
+                 exigidos=frozenset({"capacete", "colete"}), conf_epi=0.5, rostos=None):
         self.modelo = modelo
+        # Reconhecimento facial (RostosEmThread) ou None; so em quem esta sem EPI
+        self.rostos = rostos
         # Confianca minima so de capacete e colete (o --conf vale para o resto)
         self.conf_epi = conf_epi
         self.modelo_maos = modelo_maos
@@ -668,12 +868,17 @@ class Verificador:
         self.frame_inteiro = frame_inteiro
         self.registro = Registro(pasta)
         self.historico = deque(maxlen=janela)
+        # Hora de cada frame da janela: o nome conta se visto desde o mais antigo
+        self.horas = deque(maxlen=janela)
         self.status_confirmado = "SEM_PESSOA"
         self.faltando_confirmado = set()
 
     def zerar(self):
         """Esquece os frames anteriores (usado ao reconectar a camera)."""
         self.historico.clear()
+        self.horas.clear()
+        if self.rostos:
+            self.rostos.zerar()
         self.status_confirmado = "SEM_PESSOA"
         self.faltando_confirmado = set()
 
@@ -693,6 +898,14 @@ class Verificador:
                      (d[0] not in (CAPACETE, COLETE) or d[1] >= self.conf_epi)]
 
         status, faltando, pessoas = avaliar_frame(deteccoes, self.exigidos, self.frame_inteiro)
+        # Rosto so de quem esta sem EPI, na thread de rostos (sem esperar);
+        # cada pessoa ganha o nome do ultimo resultado dela (ou None)
+        if self.rostos and status == "NAO_CONFORME":
+            self.rostos.enviar(frame, [caixa for caixa, ok, _ in pessoas if not ok])
+        pessoas = [(caixa, ok, falt,
+                    self.rostos.nome_da_caixa(caixa) if self.rostos and not ok else None)
+                   for caixa, ok, falt in pessoas]
+        self.horas.append(time.time())
         historico = self.historico
         historico.append((status, frozenset(faltando)))
 
@@ -705,7 +918,13 @@ class Verificador:
             if mais_comum != self.status_confirmado or novo_faltando != self.faltando_confirmado:
                 self.status_confirmado, self.faltando_confirmado = mais_comum, novo_faltando
                 if self.status_confirmado != "SEM_PESSOA":
-                    self.registro.salvar(self.status_confirmado, self.faltando_confirmado, frame)
+                    # Nome confirmado como o status: reconhecido MIN_VEZES_NOME
+                    # vezes desde o frame mais antigo da janela
+                    nomes = set()
+                    if self.rostos and self.status_confirmado == "NAO_CONFORME":
+                        nomes = self.rostos.nomes_desde(self.horas[0])
+                    self.registro.salvar(self.status_confirmado, self.faltando_confirmado,
+                                         frame, nomes)
         painel = self.status_confirmado
         if status != "SEM_PESSOA" and self.status_confirmado == "SEM_PESSOA":
             painel = "VERIFICANDO"
@@ -819,10 +1038,12 @@ def desenhar_deteccoes(frame, deteccoes, pessoas):
     for c, p, b in deteccoes:
         if c not in (PESSOA, ROSTO):
             desenhar_caixa(frame, b, COR_CLASSE[c], f"{NOME_TELA[c]} {p:.0%}")
-    for caixa, ok_p, falt in pessoas:
+    for caixa, ok_p, falt, nome in pessoas:
         if caixa is not None:
             cor = VERDE if ok_p else VERMELHO
             txt = "OK" if ok_p else "falta: " + ", ".join(sorted(falt))
+            if nome:
+                txt = f"{nome} | {txt}"
             desenhar_caixa(frame, caixa, cor, txt, 3)
 
 
@@ -885,10 +1106,13 @@ def main():
         sys.exit("Nao consegui abrir a camera/fonte. Tente --camera 1")
 
     pasta = os.path.join("registros", "drone") if args.drone else "registros"
+    # Reconhecimento facial so com alguem em rostos/; no drone (de cima) nao
+    rostos = None if args.drone else carregar_rostos()
+    rostos = RostosEmThread(rostos) if rostos else None
     verificador = Verificador(modelo, args.conf, args.imgsz, args.janela, modelo_maos,
                               pasta, frame_inteiro=not args.drone,
                               modelo_cinturao=modelo_cinturao, exigidos=frozenset(exigidos),
-                              conf_epi=args.conf_epi)
+                              conf_epi=args.conf_epi, rostos=rostos)
     # Portal: so com portal.json. Arquivo de video nao e camera: vai para a
     # secao Videos (chave_video) e nunca usa o "cameras" nem o "padrao". As
     # outras fontes viram o nome usado em "cameras".
@@ -945,7 +1169,8 @@ def main():
         agora = time.time()
         fps = 0.9 * fps + 0.1 * (1 / max(agora - t_ant, 1e-6))
         t_ant = agora
-        desenhar_painel(frame, painel, faltando, fps, fps_ia if inferencia else fps, titulo)
+        desenhar_painel(frame, painel, faltando, fps, fps_ia if inferencia else fps, titulo,
+                        [p[3] for p in pessoas if p[0] is None and p[3]])
         if gravador:
             gravador.write(frame)
 
@@ -968,6 +1193,8 @@ def main():
 
     if inferencia:
         inferencia.parar()
+    if rostos:
+        rostos.parar()
     if cap is not None:
         cap.release()
     cv2.destroyAllWindows()

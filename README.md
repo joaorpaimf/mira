@@ -40,6 +40,7 @@ mira/
 ├── mira_ppe.pt                    # modelo treinado: capacete, colete e pessoa
 ├── mira_maos.pt                   # modelo treinado: luvas e óculos (opcional, --modelo-maos)
 ├── mira_cinturao.pt               # modelo treinado: cinturão (opcional, --modelo-cinturao)
+├── modelos_rosto/                 # reconhecimento de pessoas: yunet.onnx e sface.onnx (seção 5.2)
 ├── requirements.txt               # pacotes Python
 ├── MIRA_treino_colab.ipynb        # treino do mira_ppe.pt (Google Colab)
 ├── MIRA_treino_maos_colab.ipynb   # treino do mira_maos.pt (luvas, óculos), opcional
@@ -217,7 +218,7 @@ As caixas mostram cada pessoa (verde = OK, vermelho = falta algo) e cada EPI det
 | Normal (webcam, vídeo, RTSP) | `registros/verificacoes.csv` | `registros/fotos/` |
 | Drone (`--drone`) | `registros/drone/verificacoes.csv` | `registros/drone/fotos/` |
 
-- Uma linha é gravada a cada **mudança** de status confirmado: `data_hora, status, faltando, foto`.
+- Uma linha é gravada a cada **mudança** de status confirmado: `data_hora, status, faltando, foto, pessoas`. `pessoas` tem os nomes reconhecidos pelo rosto (seção 5.2), separados por `|`; fica vazio sem reconhecimento. Uma planilha de antes dessa coluna ganha a coluna vazia sozinha na próxima abertura.
 - Só as linhas **NÃO CONFORME** (`NAO_CONFORME`) têm foto.
 - A planilha abre no Excel. Se os acentos aparecerem errados, use Dados → De Texto/CSV → UTF-8.
 
@@ -241,6 +242,27 @@ Como o envio funciona:
 - Vídeo de até 1 minuto: o MIRA grava o vídeo com as marcações (caixas e faixa de status) em `registros/videos/` e, se a análise chegar ao fim, manda para o portal, onde aparece o botão **Baixar vídeo**. Fechado com Q no meio, o vídeo marcado fica só no notebook. Ao terminar, o MIRA espera até 60 s o vídeo subir antes de fechar; o que não subir vai na próxima vez.
 - Nas câmeras, a hora enviada é a do relógio do notebook. No arquivo de vídeo, cada registro vai com o momento no vídeo (ex.: 00:42), que é quando o MIRA confirmou o status, cerca de 1,5 s depois do começo da cena. O vídeo aparece no portal assim que o MIRA começa a analisar, mesmo que ninguém seja detectado; rodar o mesmo arquivo de novo cria outra análise na lista.
 - O contrato do envio está em [docs/escopo-mvp.md](docs/escopo-mvp.md), seção "Ligação cv → portal".
+- Antes de usar esta versão do MIRA com o portal, rode a `0008_pessoas.sql` no Supabase (README do `mira-portal`). Sem ela, o portal recusa o envio e os eventos ficam na fila.
+
+### 5.2 Reconhecimento de pessoas
+
+O MIRA pode dizer **quem** estava sem EPI. O nome aparece na caixa vermelha do vídeo ("Ricardo | falta: capacete"), na coluna `pessoas` da planilha e na coluna **Pessoa** do portal. Só quem está sem EPI é reconhecido; quem está com tudo certo não é identificado.
+
+Cadastro:
+1. Crie a pasta `rostos/` na pasta do MIRA e, dentro dela, uma pasta por pessoa com o nome que deve aparecer: `rostos/Ricardo/`.
+2. Coloque de 3 a 6 fotos do rosto da pessoa (jpg ou png). Funciona com uma, mas fotos com luz e ângulos diferentes, com e sem óculos, acertam mais. Foto de celular serve, inclusive selfie no espelho.
+3. Abra o MIRA. O terminal mostra `Rostos: Ricardo cadastrado com 6 foto(s)` e avisa se alguma foto ficou sem rosto.
+
+Sem a pasta `rostos/` (ou com ela vazia), o MIRA funciona como antes. No modo `--drone` o reconhecimento fica desligado, porque de cima o rosto não aparece.
+
+Como funciona:
+- O rosto é procurado só dentro da caixa de quem está sem EPI (no frame inteiro quando a pessoa está tão perto que não há caixa). Os modelos são o YuNet (acha o rosto) e o SFace (compara com as fotos), na pasta `modelos_rosto/`.
+- O reconhecimento roda separado da verificação de EPI, porque leva cerca de 0,2 s por rosto. A verificação continua na velocidade de sempre, e o nome na caixa pode aparecer com uma fração de segundo de atraso.
+- O nome só vai para a planilha e o portal se a pessoa for reconhecida **3 vezes ou mais** durante a confirmação do NÃO CONFORME. Sem isso, o portal mostra "Não identificada".
+- Um registro só sai quando o status ou o EPI faltando mudam. Se uma pessoa sai sem capacete e outra entra também sem capacete, o registro fica com o nome da primeira.
+- Rosto pequeno, de lado ou de cima (câmera alta e longe) pode não ser reconhecido.
+
+Privacidade: as fotos e as assinaturas dos rostos ficam só no notebook. A pasta `rostos/` fica fora do git (`.gitignore`). Para o portal vai só o nome. Rosto é dado pessoal sensível pela LGPD: veja o item em [docs/riscos.md](docs/riscos.md) antes de cadastrar funcionários de um cliente.
 
 ---
 
@@ -556,4 +578,5 @@ Detalhes em [docs/drone-neo.md](docs/drone-neo.md).
 - **Dataset Construction Site Safety** (Roboflow): CC BY 4.0.
 - **Dataset SH17** (Kaggle): **CC BY-NC-SA 4.0, uso não comercial**.
 - **Dataset harness** ([DikshasRoom, Roboflow Universe](https://universe.roboflow.com/dikshasroom/harness-iesi6)): CC BY 4.0. Uso comercial permitido, com crédito ao autor.
+- **Modelos de rosto** (`modelos_rosto/`, do [OpenCV Zoo](https://github.com/opencv/opencv_zoo)): YuNet (`yunet.onnx`, MIT) e SFace (`sface.onnx`, Apache 2.0). Uso comercial permitido.
 - scrcpy (Apache 2.0), OBS Studio (GPL-2.0) e MediaMTX (MIT) são programas externos, instalados à parte.

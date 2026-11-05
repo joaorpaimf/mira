@@ -25,11 +25,12 @@ Decidido em 03–04/10/2026 e revisto em 09/10/2026 (saíram o totem e a libera�
 ## Ligação cv → portal
 
 Contrato (etapa 3, feita em 04/11/2026):
-- O portal é Next.js + Supabase (repositório `mira-portal`). A cv chama a função do banco direto pela API do Supabase: `POST <url>/rest/v1/rpc/registrar_evento`, cabeçalho `apikey: <chave publishable>`, corpo JSON `{"chave", "id_local", "data_hora", "status", "faltando"}`.
+- O portal é Next.js + Supabase (repositório `mira-portal`). A cv chama a função do banco direto pela API do Supabase: `POST <url>/rest/v1/rpc/registrar_evento`, cabeçalho `apikey: <chave publishable>`, corpo JSON `{"chave", "id_local", "data_hora", "status", "faltando", "pessoas"}`.
   - `chave`: chave da **câmera** do portal (não da instalação), gerada no SQL Editor com `nova_chave_camera`. O banco guarda só o sha256. Chave errada → HTTP 403.
   - `id_local`: uuid gerado na cv; o reenvio do mesmo evento não duplica.
   - `data_hora`: ISO 8601 com fuso (hora do notebook). `status`: `OK` ou `NAO_CONFORME`. `faltando`: lista com os nomes do `EPIS`.
-- Arquivo de vídeo não é câmera (04/11/2026): vai para a seção Vídeos do portal. `POST <url>/rest/v1/rpc/registrar_video`, corpo `{"chave", "video": {"id_local", "nome_arquivo", "analisado_em", "epis"}, "evento": {"id_local", "momento_s", "status", "faltando"}}`.
+  - `pessoas` (05/11/2026, `0008_pessoas.sql`): nomes reconhecidos pelo rosto entre quem estava sem EPI (pasta de `rostos/`), confirmados 3 vezes na janela; lista vazia sem ninguém reconhecido. Só o nome sai do notebook. Sem o campo (fila de antes), o banco grava a lista vazia.
+- Arquivo de vídeo não é câmera (04/11/2026): vai para a seção Vídeos do portal. `POST <url>/rest/v1/rpc/registrar_video`, corpo `{"chave", "video": {"id_local", "nome_arquivo", "analisado_em", "epis"}, "evento": {"id_local", "momento_s", "status", "faltando", "pessoas"}}`.
   - `chave`: chave de vídeo da **empresa** (`chave_video` no `portal.json`), gerada com `nova_chave_video`. Nunca cai no `cameras` nem no `"padrao"`.
   - Sem `evento`, só registra o vídeo: o MIRA manda assim ao abrir, para o vídeo aparecer mesmo sem nenhum evento. `video.id_local` é um por análise; `nome_arquivo` vai sem a pasta.
   - `momento_s`: segundos desde o início do vídeo, no quadro em que o status foi confirmado.
