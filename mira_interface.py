@@ -12,7 +12,7 @@ import sys
 import threading
 import tkinter as tk
 from collections import deque
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 
 PASTA = os.path.dirname(os.path.abspath(__file__))
 MARCA = os.path.join(PASTA, "marca")
@@ -34,24 +34,34 @@ EPIS = [
     ("cinturao", "Cinturão", "mira_cinturao.pt", "só câmera de trabalho em altura"),
 ]
 PADRAO = ("capacete", "colete")
-NEGRITO = ("Segoe UI", 10, "bold")
+NEGRITO = ("Segoe UI", 14, "bold")
 
 
 def aplicar_cores(raiz):
     """Cores da marca. Usa o tema clam porque o tema nativo do Windows
-    ignora a cor dos botoes."""
+    ignora a cor dos botoes. Letra maior que a padrao (9), porque a janela
+    abre em tela cheia."""
+    for nome in ("TkDefaultFont", "TkTextFont"):
+        font.nametofont(nome).configure(family="Segoe UI", size=12)
     estilo = ttk.Style(raiz)
     estilo.theme_use("clam")
     raiz.configure(background=BRANCO_GELO)
     estilo.configure(".", background=BRANCO_GELO, foreground=AZUL_PROFUNDO)
+    estilo.configure("TCheckbutton", padding=4)
+    estilo.configure("TRadiobutton", padding=4)
     estilo.map("TCheckbutton", background=[("active", BRANCO_GELO)])
     estilo.map("TRadiobutton", background=[("active", BRANCO_GELO)])
     estilo.configure("Apoio.TLabel", foreground=CINZA_TECNICO)
     estilo.configure("Iniciar.TButton", background=AZUL_PROFUNDO, foreground=BRANCO_GELO,
-                     font=NEGRITO, padding=(24, 6), borderwidth=0)
+                     font=NEGRITO, padding=(36, 9), borderwidth=0)
     estilo.map("Iniciar.TButton",
                background=[("disabled", NEVOA), ("pressed", AZUL_ACO), ("active", AZUL_ACO)],
                foreground=[("disabled", BRANCO_GELO)])
+    # Fechar discreto: so texto, porque em tela cheia nao ha o X da janela
+    estilo.configure("Fechar.TButton", background=BRANCO_GELO, foreground=CINZA_TECNICO,
+                     borderwidth=0, padding=(12, 4))
+    estilo.map("Fechar.TButton", background=[("active", BRANCO_GELO), ("pressed", BRANCO_GELO)],
+               foreground=[("active", AZUL_PROFUNDO)])
 
 
 class Janela:
@@ -70,8 +80,16 @@ class Janela:
             raiz.iconbitmap(default=os.path.join(MARCA, "mira.ico"))
         except tk.TclError:
             pass
-        q = ttk.Frame(raiz, padding=16)
-        q.grid()
+        # Abre em tela cheia, com o bloco no centro (celula do grid com peso
+        # e sem sticky). F11 alterna; Esc sai. F nao, porque se digita nos campos.
+        raiz.attributes("-fullscreen", True)
+        raiz.bind("<F11>", lambda e: raiz.attributes(
+            "-fullscreen", not raiz.attributes("-fullscreen")))
+        raiz.bind("<Escape>", lambda e: raiz.attributes("-fullscreen", False))
+        raiz.grid_rowconfigure(0, weight=1)
+        raiz.grid_columnconfigure(0, weight=1)
+        q = ttk.Frame(raiz, padding=24)
+        q.grid(row=0, column=0)
         try:
             self.logo = tk.PhotoImage(file=os.path.join(MARCA, "mira-logo.png"))
             ttk.Label(q, image=self.logo).grid(row=0, column=0, columnspan=3, pady=(0, 12))
@@ -96,7 +114,7 @@ class Janela:
             linha += 1
 
         # Camera
-        ttk.Label(q, text="Câmera", font=NEGRITO).grid(row=linha, column=0, columnspan=3, sticky="w", pady=(12, 0))
+        ttk.Label(q, text="Câmera", font=NEGRITO).grid(row=linha, column=0, columnspan=3, sticky="w", pady=(16, 0))
         self.fonte = tk.StringVar(value="webcam")
         self.numero_webcam = tk.StringVar(value="0")
         self.video = tk.StringVar()
@@ -123,10 +141,13 @@ class Janela:
 
         # Iniciar e status
         self.botao = ttk.Button(q, text="Iniciar", style="Iniciar.TButton", command=self.iniciar)
-        self.botao.grid(row=linha, column=0, columnspan=3, pady=(16, 4))
+        self.botao.grid(row=linha, column=0, columnspan=3, pady=(20, 4))
+        linha += 1
+        ttk.Button(q, text="Fechar", style="Fechar.TButton", command=self.fechar).grid(
+            row=linha, column=0, columnspan=3)
         linha += 1
         self.status = tk.StringVar()
-        ttk.Label(q, textvariable=self.status, style="Apoio.TLabel", wraplength=420).grid(
+        ttk.Label(q, textvariable=self.status, style="Apoio.TLabel", wraplength=560).grid(
             row=linha, column=0, columnspan=3)
         linha += 1
         ttk.Label(q, text="No vídeo:  Q fecha   |   F tela cheia   |   S salva foto",
