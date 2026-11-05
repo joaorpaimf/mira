@@ -177,6 +177,7 @@ Sempre a partir da pasta do projeto (`cd C:\mira`):
 | `--fonte X` | | Arquivo de vídeo, endereço `rtsp://`, ou número de câmera. |
 | `--epis X,Y` | `capacete,colete` | EPIs cobrados, separados por vírgula: `capacete`, `colete`, `luvas`, `oculos`, `cinturao`. Só carrega os modelos necessários. Sem a opção, cobra capacete e colete, mais os EPIs dos `--modelo-maos`/`--modelo-cinturao` passados. |
 | `--conf 0.5` | `0.35` | Confiança mínima. Mais alto = menos alarme falso, mas pode deixar passar EPI. |
+| `--conf-epi 0.6` | `0.5` | Confiança mínima só de capacete e colete. Mais alto = menos verde falso (camisa branca vista como colete), mas um EPI de verdade mal enquadrado pode virar NÃO CONFORME. |
 | `--imgsz 416` | `480` | Tamanho da imagem no modelo. Menor = mais rápido e menos preciso. |
 | `--janela 45` | `45` | Quantos quadros precisam concordar antes de mudar o status (45 ≈ 1,5 s). |
 | `--modelo X.pt` | `mira_ppe.pt` | Arquivo do modelo de capacete, colete e pessoa (carrega sempre). |
@@ -336,7 +337,7 @@ Duas partes, ligadas pelo arquivo do modelo (`.pt`):
    - `abrir_fonte()` abre a câmera, o vídeo ou o stream. Webcam usa DirectShow a 848x480 e 30 FPS. Streams de rede usam FFmpeg com timeout de 5 s e uma thread (`LeitorEmThread`) que fica sempre com o quadro mais novo, para o atraso não acumular.
    - `carregar_modelo()` converte o `.pt` para OpenVINO na 1ª vez (~4x mais rápido no processador).
    - `InferenciaEmThread` roda o modelo numa thread separada, para a tela andar na velocidade da câmera.
-   - `avaliar_frame()` associa cada EPI à pessoa cuja caixa contém o centro do EPI e decide `OK`, `NAO_CONFORME` ou `SEM_PESSOA`.
+   - `avaliar_frame()` dá cada EPI a uma pessoa só: entre as que contêm o centro do EPI, a mais alinhada com ele na horizontal. Fora do drone, o capacete precisa estar nos 40% de cima da pessoa e o colete entre 15% e 85% da altura. Depois decide `OK`, `NAO_CONFORME` ou `SEM_PESSOA`.
    - Estabilização: o status só muda quando ≥70% dos últimos `--janela` quadros concordam.
    - `Registro` grava a planilha e as fotos.
 
@@ -404,7 +405,7 @@ Execute tudo e baixe o novo `mira_maos.pt` (~2 h).
 
 **Cuidados:**
 - **Enquadramento:** a câmera precisa ver os pés. A pessoa deve aparecer de corpo inteiro; muito perto, os pés saem do quadro e a bota "falta".
-- **A pessoa precisa ser detectada:** o MIRA associa o EPI à caixa da pessoa (com 10% de folga). Se a pessoa não for detectada, ele trata o quadro inteiro como uma pessoa (fora do modo drone).
+- **A pessoa precisa ser detectada:** o MIRA associa o EPI à caixa da pessoa (com 10% de folga), e cada EPI conta para uma pessoa só. Se a pessoa não for detectada, ele trata o quadro inteiro como uma pessoa (fora do modo drone).
 - **Licença:** o SH17 é **CC BY-NC-SA 4.0, só uso não comercial**.
 - **Por que não juntar tudo num modelo só:** cada dataset não anota as classes do outro. Misturar ensinaria ao modelo que bota (ou capacete) é "fundo".
 - **Testar sem câmera:** `--fonte video.mp4` com um vídeo que mostre pessoas com e sem bota.
@@ -483,7 +484,8 @@ Normal na primeira vez (~1 min). Se aparecer `Sem OpenVINO, usando PyTorch (mais
 Ligue o carregador (no modo bateria o processador fica mais lento), feche programas pesados e tente `--imgsz 416` ou `--imgsz 320`.
 
 **11. Muito alarme falso, ou não detecta**
-- Muito NÃO CONFORME falso: `--conf 0.5`.
+- Muito NÃO CONFORME falso: `--conf 0.5`, ou `--conf-epi 0.4` se o capacete/colete de verdade não estiver sendo aceito.
+- Verde onde não tem EPI (ex.: camisa branca vista como colete): `--conf-epi 0.6`.
 - Não detecta EPI: `--conf 0.25`.
 - Ilumine bem o local. O modelo foi treinado com fotos de obra tiradas de longe e erra mais com a pessoa muito perto da câmera.
 

@@ -115,10 +115,51 @@ def dentro(ponto, caixa, folga=0.1):
             caixa[1] - folga * h <= y <= caixa[3] + folga * h)
 
 
+# Faixa de altura (fracao da caixa da pessoa, 0 = topo) onde o centro do EPI
+# precisa estar para contar para ela. Capacete na cabeca, colete no tronco.
+# Nao vale no drone: visto de cima, a cabeca fica no meio da caixa.
+FAIXA_ALTURA = {
+    CAPACETE: (float("-inf"), 0.40),
+    SEM_CAPACETE: (float("-inf"), 0.40),
+    COLETE: (0.15, 0.85),
+    SEM_COLETE: (0.15, 0.85),
+}
+
+
+def na_faixa(classe, ponto, caixa):
+    """Centro do EPI na faixa de altura da classe (classes sem faixa: sempre)."""
+    if classe not in FAIXA_ALTURA:
+        return True
+    baixo, alto = FAIXA_ALTURA[classe]
+    altura = (ponto[1] - caixa[1]) / max(caixa[3] - caixa[1], 1e-6)
+    return baixo <= altura <= alto
+
+
+def dono_do_epi(classe, caixa_epi, pessoas, com_faixa):
+    """
+    Indice da unica pessoa que fica com o EPI (ou None): entre as que contem
+    o centro dele (e, com_faixa, na altura certa), a mais alinhada na
+    horizontal (distancia / largura da pessoa); empate fica com a menor caixa.
+    """
+    ponto = centro(caixa_epi)
+    melhor, chave_melhor = None, None
+    for i, (_, _, caixa) in enumerate(pessoas):
+        if not dentro(ponto, caixa) or (com_faixa and not na_faixa(classe, ponto, caixa)):
+            continue
+        largura = max(caixa[2] - caixa[0], 1e-6)
+        chave = (abs(ponto[0] - centro(caixa)[0]) / largura,
+                 largura * (caixa[3] - caixa[1]))
+        if chave_melhor is None or chave < chave_melhor:
+            melhor, chave_melhor = i, chave
+    return melhor
+
+
 def avaliar_frame(deteccoes, exigidos=frozenset({"capacete", "colete"}), frame_inteiro=True):
     """
     Recebe lista de (classe, conf, caixa) e decide o status do frame.
     exigidos: nomes de EPIS cobrados; os outros nao sao verificados.
+    Cada EPI conta para uma pessoa so (dono_do_epi). Fora do drone, capacete
+    e colete tambem precisam estar na faixa de altura (FAIXA_ALTURA).
     Com frame_inteiro=False (drone), sem nenhuma pessoa detectada o
     resultado e SEM_PESSOA, mesmo com EPIs soltos.
     Retorna (status, faltando, pessoas)
@@ -137,11 +178,17 @@ def avaliar_frame(deteccoes, exigidos=frozenset({"capacete", "colete"}), frame_i
         if not epis or not frame_inteiro:
             return "SEM_PESSOA", set(), []
         pessoas = [(PESSOA, 1.0, None)]
+        epis_da_pessoa = [{c for c, _, _ in epis}]
+    else:
+        epis_da_pessoa = [set() for _ in pessoas]
+        for c, _, b in epis:
+            dono = dono_do_epi(c, b, pessoas, frame_inteiro)
+            if dono is not None:
+                epis_da_pessoa[dono].add(c)
 
     resultado = []
     faltando_geral = set()
-    for _, _, caixa in pessoas:
-        tem = {c for c, _, b in epis if caixa is None or dentro(centro(b), caixa)}
+    for (_, _, caixa), tem in zip(pessoas, epis_da_pessoa):
         faltando = set()
         if "capacete" in exigidos and (CAPACETE not in tem or SEM_CAPACETE in tem):
             faltando.add("capacete")
@@ -607,8 +654,10 @@ class Verificador:
 
     def __init__(self, modelo, conf, imgsz, janela, modelo_maos=None,
                  pasta="registros", frame_inteiro=True, modelo_cinturao=None,
-                 exigidos=frozenset({"capacete", "colete"})):
+                 exigidos=frozenset({"capacete", "colete"}), conf_epi=0.5):
         self.modelo = modelo
+        # Confianca minima so de capacete e colete (o --conf vale para o resto)
+        self.conf_epi = conf_epi
         self.modelo_maos = modelo_maos
         self.modelo_cinturao = modelo_cinturao
         self.exigidos = exigidos
@@ -640,7 +689,8 @@ class Verificador:
             deteccoes += self.detectar(self.modelo_maos, frame, DESLOCAMENTO_MAOS)
         if self.modelo_cinturao is not None:
             deteccoes += self.detectar(self.modelo_cinturao, frame, DESLOCAMENTO_CINTURAO)
-        deteccoes = [d for d in deteccoes if d[0] in self.classes]
+        deteccoes = [d for d in deteccoes if d[0] in self.classes and
+                     (d[0] not in (CAPACETE, COLETE) or d[1] >= self.conf_epi)]
 
         status, faltando, pessoas = avaliar_frame(deteccoes, self.exigidos, self.frame_inteiro)
         historico = self.historico
@@ -791,6 +841,8 @@ def main():
     ap.add_argument("--drone", action="store_true",
                     help="video do DJI Neo via MediaMTX (ver docs/drone-neo.md)")
     ap.add_argument("--conf", type=float, default=0.35, help="confianca minima")
+    ap.add_argument("--conf-epi", type=float, default=0.5,
+                    help="confianca minima de capacete e colete (mais alto = menos verde falso)")
     ap.add_argument("--imgsz", type=int, default=480,
                     help="tamanho da imagem no modelo (menor = mais rapido)")
     ap.add_argument("--janela", type=int, default=45,
@@ -835,7 +887,8 @@ def main():
     pasta = os.path.join("registros", "drone") if args.drone else "registros"
     verificador = Verificador(modelo, args.conf, args.imgsz, args.janela, modelo_maos,
                               pasta, frame_inteiro=not args.drone,
-                              modelo_cinturao=modelo_cinturao, exigidos=frozenset(exigidos))
+                              modelo_cinturao=modelo_cinturao, exigidos=frozenset(exigidos),
+                              conf_epi=args.conf_epi)
     # Portal: so com portal.json. Arquivo de video nao e camera: vai para a
     # secao Videos (chave_video) e nunca usa o "cameras" nem o "padrao". As
     # outras fontes viram o nome usado em "cameras".
