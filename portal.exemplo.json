@@ -1,0 +1,9 @@
+{
+  "url": "https://SEU-PROJETO.supabase.co",
+  "chave_publica": "sb_publishable_...",
+  "cameras": {
+    "0": "CHAVE-DA-CAMERA-WEBCAM",
+    "drone": "CHAVE-DA-CAMERA-DRONE"
+  },
+  "chave_video": "CHAVE-DE-VIDEO-DA-EMPRESA"
+}

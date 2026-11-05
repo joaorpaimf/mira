@@ -17,12 +17,17 @@ Teclas:  Q = sair   |   S = salvar foto do frame atual   |   F = tela cheia
 import argparse
 import csv
 import ctypes
+import http.client
+import json
 import os
 import platform
 import shutil
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+import uuid
 from collections import deque
 from datetime import datetime
 
@@ -227,6 +232,8 @@ class Registro:
 
     def __init__(self, pasta="registros"):
         self.pasta = pasta
+        self.envio = None    # EnvioPortal, quando houver portal.json
+        self.momento = None  # arquivo de video: segundos do quadro sendo analisado
         os.makedirs(os.path.join(pasta, "fotos"), exist_ok=True)
         self.csv = os.path.join(pasta, "verificacoes.csv")
         if not os.path.exists(self.csv):
@@ -244,6 +251,250 @@ class Registro:
             csv.writer(f).writerow([agora.strftime("%Y-%m-%d %H:%M:%S"), status,
                                     "|".join(sorted(faltando)), foto])
         print(f"[{agora:%H:%M:%S}] {status} {', '.join(sorted(faltando))}")
+        if self.envio:
+            self.envio.enfileirar(status, faltando, agora, self.momento)
+
+
+def carregar_portal(caminho="portal.json"):
+    """Le o portal.json (ver portal.exemplo.json). Sem o arquivo, None."""
+    if not os.path.exists(caminho):
+        return None
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            config = json.load(f)
+        if not (config.get("url") and config.get("chave_publica")):
+            raise ValueError("faltam url ou chave_publica")
+        if not isinstance(config.setdefault("cameras", {}), dict):
+            raise ValueError("cameras precisa ser uma lista de fonte: chave")
+    except (OSError, ValueError, AttributeError) as erro:
+        print(f"Portal: {caminho} com problema ({erro}); so grava no CSV")
+        return None
+    return config
+
+
+class EnvioPortal:
+    """Manda os eventos ao portal (Supabase) numa thread, com fila em arquivo.
+
+    Cada evento fica em <pasta>/fila_portal.jsonl ate o portal confirmar. Sem
+    internet, tenta de novo a cada ESPERA segundos; o que sobrar ao fechar vai
+    na proxima vez que o MIRA abrir. O id_local evita evento repetido.
+
+    Dois tipos na fila:
+    - camera: vai para registrar_evento. Guarda a fonte, nao a chave: a chave
+      sai do "cameras" do portal.json na hora do envio ("padrao" de reserva).
+    - video (arquivo de video, que nao e camera): vai para registrar_video com
+      a "chave_video" do portal.json. O primeiro item registra o video (aparece
+      no portal mesmo sem evento); os outros levam o momento no video."""
+
+    ESPERA = 30
+
+    def __init__(self, config, pasta, fonte, video=None):
+        url = config["url"].rstrip("/") + "/rest/v1/rpc/"
+        self.endpoint = {"camera": url + "registrar_evento", "video": url + "registrar_video"}
+        # Storage: <id_local do video>/video.mp4 no bucket privado "videos"
+        self.url_arquivos = config["url"].rstrip("/") + "/storage/v1/object/videos/"
+        self.chave_publica = config["chave_publica"]
+        self.cameras = config["cameras"]
+        self.chave_video = config.get("chave_video")
+        self.fonte = fonte
+        self.video = None
+        if video:
+            self.video = {"id_local": str(uuid.uuid4()), "nome_arquivo": video["nome_arquivo"],
+                          "analisado_em": datetime.now().astimezone().isoformat(timespec="seconds"),
+                          "epis": sorted(video["epis"])}
+            self.ligado = bool(self.chave_video)
+        else:
+            self.ligado = self._chave(fonte) is not None
+        self.fila = os.path.join(pasta, "fila_portal.jsonl")
+        self.pendentes = []
+        if os.path.exists(self.fila):
+            with open(self.fila, encoding="utf-8") as f:
+                for linha in f:
+                    try:
+                        self.pendentes.append(json.loads(linha))
+                    except ValueError:
+                        pass  # linha cortada (programa fechado no meio da escrita)
+        self.trava = threading.Lock()
+        self.acordar = threading.Event()
+        self.parado = False   # portal recusou: para ate a proxima abertura
+        self.fora = False     # ultima tentativa falhou por rede
+        if self.pendentes:
+            print(f"Portal: {len(self.pendentes)} evento(s) na fila da ultima vez")
+            self.acordar.set()
+        if self.video and self.ligado:
+            print(f"Portal: enviando este video ({self.video['nome_arquivo']}) para a secao Videos")
+            self._por_na_fila({"tipo": "video", "video": self.video})
+        elif self.video:
+            print("Portal: sem chave_video no portal.json; o video so grava no CSV")
+        elif self.ligado:
+            print(f"Portal: enviando os eventos desta fonte ({fonte})")
+        else:
+            print(f"Portal: a fonte {fonte} nao tem chave no portal.json; so grava no CSV")
+        threading.Thread(target=self._rodar, daemon=True).start()
+
+    def _chave(self, fonte):
+        return self.cameras.get(fonte) or self.cameras.get("padrao")
+
+    def enfileirar(self, status, faltando, quando, momento=None):
+        if not self.ligado:
+            return
+        if self.video:
+            item = {"tipo": "video", "video": self.video,
+                    "evento": {"id_local": str(uuid.uuid4()),
+                               "momento_s": round(momento or 0.0, 1),
+                               "status": status, "faltando": sorted(faltando)}}
+        else:
+            item = {"tipo": "camera", "fonte": self.fonte, "id_local": str(uuid.uuid4()),
+                    "data_hora": quando.astimezone().isoformat(timespec="seconds"),
+                    "status": status, "faltando": sorted(faltando)}
+        self._por_na_fila(item)
+
+    def enfileirar_arquivo(self, caminho):
+        """Video marcado (ate 1 min, analisado ate o fim): sobe para o Storage.
+        Vai atras do registro do video na fila, que o Storage exige antes."""
+        if self.ligado and self.video:
+            self._por_na_fila({"tipo": "arquivo_video", "id_local": self.video["id_local"],
+                               "caminho": caminho})
+
+    def _por_na_fila(self, evento):
+        with self.trava:
+            self.pendentes.append(evento)
+            with open(self.fila, "a", encoding="utf-8") as f:
+                f.write(json.dumps(evento) + "\n")
+        self.acordar.set()
+
+    def _gravar_fila(self):
+        temporario = self.fila + ".tmp"
+        with open(temporario, "w", encoding="utf-8") as f:
+            for evento in self.pendentes:
+                f.write(json.dumps(evento) + "\n")
+        os.replace(temporario, self.fila)
+
+    def _rodar(self):
+        while not self.parado:
+            self.acordar.wait(self.ESPERA)
+            self.acordar.clear()
+            self._enviar_pendentes()
+
+    def _enviar_pendentes(self):
+        while not self.parado:
+            with self.trava:
+                if not self.pendentes:
+                    return
+                evento = self.pendentes[0]
+            # Item sem "tipo" e de antes dos videos: camera
+            tipo = evento.get("tipo", "camera")
+            if tipo == "arquivo_video":
+                try:
+                    with open(evento["caminho"], "rb") as f:
+                        dados = f.read()
+                except OSError:
+                    print(f"Portal: video marcado {evento['caminho']} sumiu do notebook; "
+                          "sai da fila sem enviar")
+                    self._tirar_da_fila()
+                    continue
+                print(f"Portal: enviando o video marcado ({len(dados) / 1e6:.1f} MB)...")
+                pedido = urllib.request.Request(
+                    self.url_arquivos + evento["id_local"] + "/video.mp4", data=dados,
+                    method="POST", headers={"apikey": self.chave_publica,
+                                            "Content-Type": "video/mp4", "x-upsert": "false"})
+                limite = 120
+            else:
+                if tipo == "video":
+                    chave = self.chave_video
+                    corpo = {k: evento[k] for k in ("video", "evento") if k in evento}
+                else:
+                    chave = self._chave(evento["fonte"])
+                    corpo = {k: evento[k] for k in ("id_local", "data_hora", "status", "faltando")}
+                if chave is None:
+                    self.parado = True
+                    origem = "de video" if tipo == "video" else f"da fonte {evento['fonte']}"
+                    print(f"Portal: evento na fila {origem}, sem chave no portal.json; envio parado")
+                    return
+                corpo["chave"] = chave
+                pedido = urllib.request.Request(
+                    self.endpoint[tipo], data=json.dumps(corpo).encode("utf-8"), method="POST",
+                    headers={"apikey": self.chave_publica, "Content-Type": "application/json"})
+                limite = 10
+            try:
+                with urllib.request.urlopen(pedido, timeout=limite):
+                    pass
+                if tipo == "arquivo_video":
+                    print("Portal: video marcado enviado; ja pode ser baixado na secao Videos")
+            except urllib.error.HTTPError as erro:
+                # O Storage responde "Duplicate" (409, ou 400 com 409 no corpo)
+                # quando o arquivo ja subiu antes: conta como enviado.
+                if tipo == "arquivo_video" and (erro.code == 409 or b"Duplicate" in erro.read()):
+                    self._tirar_da_fila()
+                    continue
+                if 400 <= erro.code < 500:
+                    self.parado = True
+                    print(f"Portal recusou o envio (HTTP {erro.code}); confira as chaves no "
+                          "portal.json. Os eventos ficam na fila")
+                    return
+                self._ficou_fora(f"HTTP {erro.code}")
+                return
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as erro:
+                self._ficou_fora(getattr(erro, "reason", erro))
+                return
+            restantes = self._tirar_da_fila()
+            if self.fora:
+                self.fora = False
+                print(f"Portal: conexao de volta, {restantes} evento(s) ainda na fila")
+
+    def _tirar_da_fila(self):
+        with self.trava:
+            self.pendentes.pop(0)
+            self._gravar_fila()
+            return len(self.pendentes)
+
+    def _ficou_fora(self, motivo):
+        if not self.fora:
+            self.fora = True
+            print(f"Portal fora do alcance ({motivo}); eventos na fila, "
+                  f"tentando de novo a cada {self.ESPERA} s")
+
+    def finalizar(self, limite=3):
+        """Da ate `limite` segundos para a fila esvaziar antes de fechar (60 s se
+        houver video marcado na fila, que demora mais para subir)."""
+        with self.trava:
+            if any(e.get("tipo") == "arquivo_video" for e in self.pendentes):
+                limite = max(limite, 60)
+        self.acordar.set()
+        fim = time.time() + limite
+        while time.time() < fim and not self.parado:
+            with self.trava:
+                if not self.pendentes:
+                    return
+            time.sleep(0.1)
+        with self.trava:
+            if self.pendentes:
+                print(f"Portal: {len(self.pendentes)} evento(s) ficam na fila para a proxima vez")
+
+
+LIMITE_VIDEO_S = 60  # video marcado so vai para o portal ate 1 minuto
+
+
+def abrir_gravador(cap, caminho):
+    """VideoWriter do video marcado, com o FPS e o tamanho do original.
+    H.264 (avc1) toca no navegador; se nao abrir neste computador, mp4v.
+    None se o video passar de LIMITE_VIDEO_S ou a duracao for desconhecida."""
+    fps_video = cap.get(cv2.CAP_PROP_FPS)
+    quadros = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    if fps_video <= 0 or quadros <= 0 or quadros / fps_video > LIMITE_VIDEO_S:
+        print(f"Portal: video com mais de {LIMITE_VIDEO_S} s (ou duracao desconhecida); "
+              "so os registros vao para o portal")
+        return None
+    tamanho = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    os.makedirs(os.path.dirname(caminho), exist_ok=True)
+    for codigo in ("avc1", "mp4v"):
+        gravador = cv2.VideoWriter(caminho, cv2.VideoWriter_fourcc(*codigo), fps_video, tamanho)
+        if gravador.isOpened():
+            print(f"Portal: gravando o video marcado ({codigo}) para baixar no portal")
+            return gravador
+        gravador.release()
+    print("Portal: nao consegui gravar o video marcado; so os registros vao para o portal")
+    return None
 
 
 def abrir_fonte(fonte):
@@ -585,6 +836,23 @@ def main():
     verificador = Verificador(modelo, args.conf, args.imgsz, args.janela, modelo_maos,
                               pasta, frame_inteiro=not args.drone,
                               modelo_cinturao=modelo_cinturao, exigidos=frozenset(exigidos))
+    # Portal: so com portal.json. Arquivo de video nao e camera: vai para a
+    # secao Videos (chave_video) e nunca usa o "cameras" nem o "padrao". As
+    # outras fontes viram o nome usado em "cameras".
+    envio = None
+    config_portal = carregar_portal()
+    if config_portal:
+        if not args.drone and os.path.isfile(fonte):
+            envio = EnvioPortal(config_portal, pasta, "video",
+                                video={"nome_arquivo": os.path.basename(fonte), "epis": exigidos})
+        else:
+            envio = EnvioPortal(config_portal, pasta, "drone" if args.drone else fonte)
+        verificador.registro.envio = envio
+    # Video de ate 1 min indo para o portal: grava o video marcado para baixar
+    gravador, video_marcado, chegou_ao_fim = None, None, False
+    if envio and envio.video and envio.ligado:
+        video_marcado = os.path.join(pasta, "videos", envio.video["id_local"] + ".mp4")
+        gravador = abrir_gravador(cap, video_marcado)
     # Arquivo de video roda frame a frame (senao a leitura dispara e pula
     # quase todos os frames). Webcam e RTSP usam a thread de inferencia.
     inferencia = None if os.path.isfile(fonte) else InferenciaEmThread(verificador)
@@ -603,6 +871,7 @@ def main():
         ok, frame = cap.read()
         if not ok:
             if not inferencia:
+                chegou_ao_fim = True
                 break  # fim do arquivo de video
             # Webcam/RTSP caiu: mostra SEM SINAL e reconecta em vez de fechar
             cap.release()
@@ -614,6 +883,8 @@ def main():
             inferencia.enviar(frame.copy())
             (deteccoes, pessoas, painel, faltando), fps_ia = inferencia.ultimo()
         else:
+            # Arquivo de video: o evento leva o momento do quadro no video
+            verificador.registro.momento = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
             deteccoes, pessoas, painel, faltando = verificador.processar(frame)
 
         desenhar_deteccoes(frame, deteccoes, pessoas)
@@ -622,6 +893,8 @@ def main():
         fps = 0.9 * fps + 0.1 * (1 / max(agora - t_ant, 1e-6))
         t_ant = agora
         desenhar_painel(frame, painel, faltando, fps, fps_ia if inferencia else fps, titulo)
+        if gravador:
+            gravador.write(frame)
 
         try:
             _, _, largura, altura = cv2.getWindowImageRect(TITULO)
@@ -645,6 +918,14 @@ def main():
     if cap is not None:
         cap.release()
     cv2.destroyAllWindows()
+    if gravador:
+        gravador.release()
+        if chegou_ao_fim:
+            envio.enfileirar_arquivo(video_marcado)
+        else:
+            print("Portal: video interrompido; o video marcado fica so no notebook")
+    if envio:
+        envio.finalizar()
 
 
 if __name__ == "__main__":

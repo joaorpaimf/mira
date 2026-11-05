@@ -2,7 +2,7 @@
 
 O MIRA (Modelo de Inspeção e Resposta Autônoma) olha uma câmera, detecta pessoas e verifica se estão com **capacete** e **colete**. Na tela aparece **CONFORME** (verde) ou **NÃO CONFORME** (vermelho), com o que está faltando. Cada verificação fica registrada em planilha, e as não conformidades ganham foto.
 
-Tudo roda **localmente no notebook**, sem internet: a internet só é necessária para instalar e para retreinar o modelo.
+A verificação roda **localmente no notebook**, sem internet: a internet só é necessária para instalar, para retreinar o modelo e, se configurado, para mandar os eventos ao portal do cliente ([5.1](#51-envio-ao-portal)). Sem internet, os eventos esperam numa fila e sobem quando a conexão volta.
 
 Fontes de vídeo aceitas:
 
@@ -219,6 +219,27 @@ As caixas mostram cada pessoa (verde = OK, vermelho = falta algo) e cada EPI det
 - Uma linha é gravada a cada **mudança** de status confirmado: `data_hora, status, faltando, foto`.
 - Só as linhas **NÃO CONFORME** (`NAO_CONFORME`) têm foto.
 - A planilha abre no Excel. Se os acentos aparecerem errados, use Dados → De Texto/CSV → UTF-8.
+
+### 5.1 Envio ao portal
+
+Com o arquivo `portal.json` na pasta do MIRA, cada linha gravada na planilha também vai para o portal do cliente (repositório `mira-portal`). Câmeras (webcam, RTSP, drone) vão para a câmera certa do portal. Arquivo de vídeo não é câmera: vai para a seção **Vídeos**, com o momento no vídeo de cada registro. Sem o arquivo, o MIRA só grava a planilha, como antes. A foto e o vídeo não vão: continuam só no notebook.
+
+1. No portal, gere a chave de cada câmera e, se for mandar vídeos, a chave de vídeo da empresa (README do `mira-portal`, seção "Ligar o MIRA ao portal").
+2. Copie `portal.exemplo.json` para `portal.json` e preencha:
+   - `url` e `chave_publica`: os mesmos `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` do portal. Nunca a chave `service_role`.
+   - `cameras`: qual câmera do portal recebe cada fonte do MIRA. O nome da fonte é o número da webcam (`"0"`, `"1"`), `"drone"`, ou o endereço RTSP exatamente como foi digitado. `"padrao"` vale para qualquer câmera que não estiver na lista (nunca para arquivo de vídeo). Fonte sem chave (e sem `padrao`) só grava a planilha.
+   - `chave_video`: a chave de vídeo da empresa. Sem ela, arquivo de vídeo só grava a planilha.
+3. Abra o MIRA. O terminal (ou a linha de status da janela de abertura) mostra `Portal: enviando os eventos desta fonte (...)` ou, com arquivo de vídeo, `Portal: enviando este video (...) para a secao Videos`.
+
+O `portal.json` tem a chave das câmeras e fica fora do git (`.gitignore`).
+
+Como o envio funciona:
+- Cada evento entra numa fila (`registros/fila_portal.jsonl`, ou `registros/drone/` no modo drone) e sai dela quando o portal confirma.
+- Sem internet, ou com o portal fora do ar, o MIRA tenta de novo a cada 30 s. Ao fechar, espera até 3 s pelos pendentes; o que sobrar vai na próxima vez que o MIRA abrir. Mandar o mesmo evento duas vezes não duplica nada no portal.
+- Se o portal recusar a chave, o envio para até a próxima abertura e os eventos ficam na fila. Corrija o `portal.json` (ou gere a chave de novo no portal) e abra o MIRA outra vez.
+- Vídeo de até 1 minuto: o MIRA grava o vídeo com as marcações (caixas e faixa de status) em `registros/videos/` e, se a análise chegar ao fim, manda para o portal, onde aparece o botão **Baixar vídeo**. Fechado com Q no meio, o vídeo marcado fica só no notebook. Ao terminar, o MIRA espera até 60 s o vídeo subir antes de fechar; o que não subir vai na próxima vez.
+- Nas câmeras, a hora enviada é a do relógio do notebook. No arquivo de vídeo, cada registro vai com o momento no vídeo (ex.: 00:42), que é quando o MIRA confirmou o status, cerca de 1,5 s depois do começo da cena. O vídeo aparece no portal assim que o MIRA começa a analisar, mesmo que ninguém seja detectado; rodar o mesmo arquivo de novo cria outra análise na lista.
+- O contrato do envio está em [docs/escopo-mvp.md](docs/escopo-mvp.md), seção "Ligação cv → portal".
 
 ---
 

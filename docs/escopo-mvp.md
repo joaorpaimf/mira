@@ -24,10 +24,19 @@ Decidido em 03–04/10/2026 e revisto em 09/10/2026 (saíram o totem e a libera�
 
 ## Ligação cv → portal
 
-- O formato fica a critério da cv, porque o portal ainda não tem tecnologia definida: envio HTTPS com JSON e foto, autenticado por chave por instalação. O contrato será documentado na etapa 3.
-- Eventos: início e fim de alerta.
-- Sem internet: fila local, reenvia quando voltar.
-- Até o portal existir: eventos gravados em arquivo local.
+Contrato (etapa 3, feita em 04/11/2026):
+- O portal é Next.js + Supabase (repositório `mira-portal`). A cv chama a função do banco direto pela API do Supabase: `POST <url>/rest/v1/rpc/registrar_evento`, cabeçalho `apikey: <chave publishable>`, corpo JSON `{"chave", "id_local", "data_hora", "status", "faltando"}`.
+  - `chave`: chave da **câmera** do portal (não da instalação), gerada no SQL Editor com `nova_chave_camera`. O banco guarda só o sha256. Chave errada → HTTP 403.
+  - `id_local`: uuid gerado na cv; o reenvio do mesmo evento não duplica.
+  - `data_hora`: ISO 8601 com fuso (hora do notebook). `status`: `OK` ou `NAO_CONFORME`. `faltando`: lista com os nomes do `EPIS`.
+- Arquivo de vídeo não é câmera (04/11/2026): vai para a seção Vídeos do portal. `POST <url>/rest/v1/rpc/registrar_video`, corpo `{"chave", "video": {"id_local", "nome_arquivo", "analisado_em", "epis"}, "evento": {"id_local", "momento_s", "status", "faltando"}}`.
+  - `chave`: chave de vídeo da **empresa** (`chave_video` no `portal.json`), gerada com `nova_chave_video`. Nunca cai no `cameras` nem no `"padrao"`.
+  - Sem `evento`, só registra o vídeo: o MIRA manda assim ao abrir, para o vídeo aparecer mesmo sem nenhum evento. `video.id_local` é um por análise; `nome_arquivo` vai sem a pasta.
+  - `momento_s`: segundos desde o início do vídeo, no quadro em que o status foi confirmado.
+  - Vídeo de até 1 minuto analisado até o fim: o vídeo com as marcações sobe para o Storage do Supabase, `POST <url>/storage/v1/object/videos/<video.id_local>/video.mp4` (corpo binário, `Content-Type: video/mp4`, `x-upsert: false`, cabeçalho `apikey`), depois do registro do vídeo. O Storage só aceita o caminho de um vídeo já registrado e uma vez só. O portal mostra o botão "Baixar vídeo".
+- Eventos: por enquanto os mesmos do CSV (cada mudança de status confirmado). Início e fim de alerta entram com a etapa 2. A foto ainda não vai.
+- Sem internet: fila local (`registros/fila_portal.jsonl`), reenvia a cada 30 s e na próxima abertura.
+- Sem `portal.json`: só o arquivo local, como antes.
 
 ## Decisões técnicas
 

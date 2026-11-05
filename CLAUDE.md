@@ -4,16 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Visão geral
 
-MIRA (Modelo de Inspeção e Resposta Autônoma) é um MVP (evoluído da POC `mira-poc`) que verifica EPI (capacete + colete) pela webcam e mostra CONFORME/NÃO CONFORME. Código, comentários, nomes de variáveis e textos da interface estão em português — manter assim. Os comentários do `mira_webcam.py` são escritos sem acento (ASCII); o README e o notebook usam acentos.
+MIRA (Modelo de Inspeção e Resposta Autônoma) é um MVP (evoluído da POC `mira-poc`) que verifica EPI (capacete, colete, luvas, óculos e cinturão, escolhidos por câmera) em câmeras de CFTV e no drone e mostra CONFORME/NÃO CONFORME. A webcam fica só para demonstração. Código, comentários, nomes de variáveis e textos da interface estão em português — manter assim. Os comentários do `mira_webcam.py` são escritos sem acento (ASCII); o README e o notebook usam acentos.
 
 ## Comandos
 
 Ambiente Windows, Git Bash (`source venv/Scripts/activate`):
 
 ```
-python -m venv venv
-source venv/Scripts/activate
-pip install -r requirements.txt
 python mira_webcam.py                      # webcam 0
 python mira_webcam.py --camera 1           # outra webcam
 python mira_webcam.py --fonte video.mp4    # arquivo ou rtsp://... (CFTV)
@@ -43,7 +40,8 @@ Três partes. O treino e a execução são ligados pelos arquivos de pesos `mira
    - `Verificador.processar()`: `modelo.predict()` → lista de `(classe, conf, caixa_xyxy)`; descarta as classes dos EPIs fora de `exigidos` (ficam `PESSOA` e `ROSTO`), para não desenhar nem avaliar o que não é cobrado; depois avaliação e estabilização abaixo.
    - `avaliar_frame()`: só verifica os EPIs em `exigidos` (nomes de `EPIS`). Associa cada EPI à pessoa cujo box contém o centro do EPI (com folga de 10%, `dentro()`). Se nenhuma `pessoa` for detectada mas houver EPIs, trata o frame inteiro como uma pessoa (caso da câmera de perto, com a pessoa muito próxima). Retorna `OK`, `NAO_CONFORME` ou `SEM_PESSOA`.
    - Estabilização: `deque` com os últimos `--janela` frames; o status confirmado só muda quando o histórico está cheio e ≥70% dos frames concordam. A janela conta frames *inferidos*; o padrão 45 ≈ 1,5 s a 30 FPS. O painel mostra `VERIFICANDO` enquanto há detecção mas nada confirmado.
-   - `Registro`: a cada mudança de status confirmado (exceto `SEM_PESSOA`) grava linha em `registros/verificacoes.csv` e, se `NAO_CONFORME`, salva foto em `registros/fotos/`.
+   - `Registro`: a cada mudança de status confirmado (exceto `SEM_PESSOA`) grava linha em `registros/verificacoes.csv` e, se `NAO_CONFORME`, salva foto em `registros/fotos/`. Depois entrega o mesmo evento ao `EnvioPortal`, se houver.
+   - `EnvioPortal` (só com `portal.json`, lido por `carregar_portal()`): manda cada evento ao portal (`mira-portal`, Supabase) numa thread, com `urllib` (sem dependência nova). Fila em `<pasta>/fila_portal.jsonl`, com dois tipos de item. `camera` (item antigo sem `tipo` também): vai para `registrar_evento`; guarda a **fonte** (`"0"`, `"drone"` ou o RTSP), não a chave, e a chave sai do `cameras` do `portal.json` na hora do envio (com `"padrao"` de reserva). `video`: arquivo de vídeo **não é câmera** (decisão do usuário, 04/11/2026) e nunca usa `cameras` nem `"padrao"`; vai para `registrar_video` com a `chave_video`, primeiro registrando o vídeo (nome do arquivo sem a pasta, hora de início, EPIs) e depois cada evento com `momento_s`, que o `main` põe em `Registro.momento` a partir de `CAP_PROP_POS_MSEC` antes de cada `processar`. `arquivo_video`: vídeo de até `LIMITE_VIDEO_S` (60 s) com `chave_video` é gravado com as marcações por `abrir_gravador()` em `<pasta>/videos/<id_local>.mp4` (`avc1` = H.264, que toca no navegador; `mp4v` de reserva) e, só se o arquivo chegar ao fim (Q no meio não envia), sobe para o Storage do Supabase (`POST /storage/v1/object/videos/<id_local>/video.mp4`, `x-upsert: false`; "Duplicate" conta como enviado). Fica atrás do registro do vídeo na fila, porque a política do Storage só aceita caminho de vídeo já registrado. Com vídeo na fila, `finalizar()` espera até 60 s. Rede/5xx → tenta de novo a cada 30 s; 4xx → para até a próxima abertura, sem apagar a fila. `id_local` (uuid) evita duplicar no reenvio. Contrato em `docs/escopo-mvp.md`.
 
 3. **Janela de abertura** — `mira_interface.py` (Tkinter, aberto pelo `MIRA (clique aqui).bat` com `pythonw`): caixas para os EPIs e opções de câmera (webcam, vídeo, RTSP, drone pelo OBS, drone por RTMP). O **Iniciar** roda `mira_webcam.py --epis ...` como outro processo, e o vídeo continua na janela do OpenCV. A janela mostra a última linha da saída como status e, se o código de saída não for 0, as últimas linhas num aviso; por isso falhas no `main` saem com código diferente de 0. Uma câmera por vez. A lista `EPIS` da janela repete os nomes do `EPIS` do script, para não importar o `mira_webcam.py` (lento) só para abrir.
 
@@ -60,8 +58,8 @@ Um EPI conta como faltando se a classe positiva não aparecer **ou** se a negati
 
 ## Observações
 
-- `registros/` e `venv/` estão no `.gitignore`.
-- `marca/`: arquivos derivados do `MIRA-contexto-de-design.zip` da marca (o zip não fica no repo). `mira-logo.png` é a logo azul sem fundo recortada pelo alfa e reduzida para 280 px (com alfa pré-multiplicado). `mira.ico` é o símbolo azul sobre fundo branco: o fundo `#F2F3F7` do `mira-simbolo-azul.png` vira `#FFFFFF`, e cada pixel é recalculado pela distância até a cor do fundo (variações abaixo de 3% contam como fundo), para a borda do traço continuar suave. O recorte é um quadrado com ~10% de margem em volta do desenho, nos tamanhos 16 a 256 (Pillow). O fundo branco faz o ícone aparecer em barra de tarefas clara e escura. `mira-simbolo-barra.png` é o símbolo branco (fundo `#021849`) no mesmo recorte, em 28x28. A janela de abertura usa a paleta da marca (tema ttk `clam`, porque o nativo ignora a cor dos botões). A barra de cima do vídeo usa o Azul Profundo, igual ao fundo do símbolo, para o quadrado dele sumir. As cores de status (verde, vermelho, amarelo, cinza) ficam fora da paleta de propósito, porque são alertas no vídeo.
+- `portal.json` (chave das câmeras do portal) fica fora do git; o formato está em `portal.exemplo.json`. Sem ele o MIRA só grava o CSV.
+- `marca/`: arquivos derivados do `MIRA-contexto-de-design.zip` da marca (o zip não fica no repo); como cada um foi gerado está em `marca/CLAUDE.md`. A janela de abertura usa a paleta da marca (tema ttk `clam`, porque o nativo ignora a cor dos botões). A barra de cima do vídeo usa o Azul Profundo, igual ao fundo do símbolo, para o quadrado dele sumir. As cores de status (verde, vermelho, amarelo, cinza) ficam fora da paleta de propósito, porque são alertas no vídeo.
 - `docs/arquitetura.excalidraw` é o diagrama de arquitetura (fonte editável, abrir em excalidraw.com); `docs/arquitetura.png` é o export exibido no README — reexportar ao alterar o diagrama.
 - Limitações conhecidas: modelo treinado com fotos de obra tiradas de longe, erra mais de perto; YOLO26/Ultralytics é AGPL-3.0 (uso comercial exige licença).
 
