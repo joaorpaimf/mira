@@ -224,13 +224,14 @@ As caixas mostram cada pessoa (verde = OK, vermelho = falta algo) e cada EPI det
 
 ### 5.1 Envio ao portal
 
-Com o arquivo `portal.json` na pasta do MIRA, cada linha gravada na planilha também vai para o portal do cliente (repositório `mira-portal`). Câmeras (webcam, RTSP, drone) vão para a câmera certa do portal. Arquivo de vídeo não é câmera: vai para a seção **Vídeos**, com o momento no vídeo de cada registro. Sem o arquivo, o MIRA só grava a planilha, como antes. A foto e o vídeo não vão: continuam só no notebook.
+Com o arquivo `portal.json` na pasta do MIRA, cada linha gravada na planilha também vai para o portal do cliente (repositório `mira-portal`). Câmeras (webcam, RTSP, drone) vão para a câmera certa do portal. Arquivo de vídeo não é câmera: vai para a seção **Vídeos**, com o momento no vídeo de cada registro. Sem o arquivo, o MIRA só grava a planilha, como antes. A foto do NÃO CONFORME vai só se a empresa ligou as fotos (abaixo); o vídeo da câmera continua só no notebook.
 
 1. No portal, gere a chave de cada câmera e, se for mandar vídeos, a chave de vídeo da empresa (README do `mira-portal`, seção "Ligar o MIRA ao portal").
 2. Copie `portal.exemplo.json` para `portal.json` e preencha:
    - `url` e `chave_publica`: os mesmos `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` do portal. Nunca a chave `service_role`.
    - `cameras`: qual câmera do portal recebe cada fonte do MIRA. O nome da fonte é o número da webcam (`"0"`, `"1"`), `"drone"`, ou o endereço RTSP exatamente como foi digitado. `"padrao"` vale para qualquer câmera que não estiver na lista (nunca para arquivo de vídeo). Fonte sem chave (e sem `padrao`) só grava a planilha.
    - `chave_video`: a chave de vídeo da empresa. Sem ela, arquivo de vídeo só grava a planilha.
+   - `enviar_fotos`: `true` manda ao portal a foto de cada NÃO CONFORME das câmeras (não dos arquivos de vídeo). Só ligue se a empresa concordou e se as fotos estiverem ligadas para ela no portal (`empresas.envia_fotos`, README do `mira-portal`): a foto mostra o rosto de quem está na cena (LGPD). Padrão `false`.
 3. Abra o MIRA. O terminal (ou a linha de status da janela de abertura) mostra `Portal: enviando os eventos desta fonte (...)` ou, com arquivo de vídeo, `Portal: enviando este video (...) para a secao Videos`.
 
 O `portal.json` tem a chave das câmeras e fica fora do git (`.gitignore`).
@@ -241,8 +242,10 @@ Como o envio funciona:
 - Se o portal recusar a chave, o envio para até a próxima abertura e os eventos ficam na fila. Corrija o `portal.json` (ou gere a chave de novo no portal) e abra o MIRA outra vez.
 - Vídeo de até 1 minuto: o MIRA grava o vídeo com as marcações (caixas e faixa de status) em `registros/videos/` e, se a análise chegar ao fim, manda para o portal, onde aparece o botão **Baixar vídeo**. Fechado com Q no meio, o vídeo marcado fica só no notebook. Ao terminar, o MIRA espera até 60 s o vídeo subir antes de fechar; o que não subir vai na próxima vez.
 - Nas câmeras, a hora enviada é a do relógio do notebook. No arquivo de vídeo, cada registro vai com o momento no vídeo (ex.: 00:42), que é quando o MIRA confirmou o status, cerca de 1,5 s depois do começo da cena. O vídeo aparece no portal assim que o MIRA começa a analisar, mesmo que ninguém seja detectado; rodar o mesmo arquivo de novo cria outra análise na lista.
+- Foto (com `enviar_fotos`): entra na fila logo depois do evento e sobe reduzida (no máximo 1280 px de largura). Se o portal recusar a foto (empresa sem fotos ligadas), só a foto sai da fila, com um aviso; os registros continuam.
+- Sinal das câmeras: enquanto a imagem da câmera está chegando, o MIRA avisa o portal a cada minuto, fora da fila, e a tela **Câmeras** mostra "Online" ou "Sem sinal há X". Câmera caída, rede fora ou MIRA fechado aparecem como "Sem sinal". Arquivo de vídeo não manda sinal.
 - O contrato do envio está em [docs/escopo-mvp.md](docs/escopo-mvp.md), seção "Ligação cv → portal".
-- Antes de usar esta versão do MIRA com o portal, rode a `0008_pessoas.sql` no Supabase (README do `mira-portal`). Sem ela, o portal recusa o envio e os eventos ficam na fila.
+- Antes de usar esta versão do MIRA com o portal, rode no Supabase até a `0010_sinal.sql` (README do `mira-portal`). Sem a `0008`, o portal recusa o envio e os eventos ficam na fila; sem a `0009` ou a `0010`, o portal recusa só as fotos ou só o sinal, com um aviso, e os registros continuam.
 
 ### 5.2 Reconhecimento de pessoas
 

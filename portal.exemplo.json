@@ -5,5 +5,6 @@
     "0": "CHAVE-DA-CAMERA-WEBCAM",
     "drone": "CHAVE-DA-CAMERA-DRONE"
   },
-  "chave_video": "CHAVE-DE-VIDEO-DA-EMPRESA"
+  "chave_video": "CHAVE-DE-VIDEO-DA-EMPRESA",
+  "enviar_fotos": false
 }

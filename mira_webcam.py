@@ -315,7 +315,7 @@ class Registro:
         quem = f" ({', '.join(sorted(pessoas))})" if pessoas else ""
         print(f"[{agora:%H:%M:%S}] {status} {', '.join(sorted(faltando))}{quem}")
         if self.envio:
-            self.envio.enfileirar(status, faltando, agora, self.momento, pessoas)
+            self.envio.enfileirar(status, faltando, agora, self.momento, pessoas, foto)
 
 
 # Reconhecimento facial: modelos do OpenCV Zoo (YuNet acha o rosto, SFace tira
@@ -525,15 +525,30 @@ class EnvioPortal:
       sai do "cameras" do portal.json na hora do envio ("padrao" de reserva).
     - video (arquivo de video, que nao e camera): vai para registrar_video com
       a "chave_video" do portal.json. O primeiro item registra o video (aparece
-      no portal mesmo sem evento); os outros levam o momento no video."""
+      no portal mesmo sem evento); os outros levam o momento no video.
+    - foto: foto do NAO CONFORME de camera, atras do evento (o Storage so
+      aceita a foto de um evento ja registrado). So com "enviar_fotos": true
+      no portal.json e se a empresa ligou as fotos no portal (empresas.envia_fotos).
+
+    Fonte de camera (nao arquivo de video) tambem manda um sinal de vida a cada
+    SINAL_S segundos, fora da fila, enquanto a imagem esta chegando: o portal
+    mostra "Online" ou "Sem sinal" na tela Cameras."""
 
     ESPERA = 30
+    SINAL_S = 60           # intervalo do sinal de vida
+    QUADRO_RECENTE_S = 10  # sem quadro ha mais que isso: camera parada, sem sinal
+    FOTO_LARGURA = 1280    # foto vai reduzida para no maximo essa largura
 
     def __init__(self, config, pasta, fonte, video=None):
         url = config["url"].rstrip("/") + "/rest/v1/rpc/"
         self.endpoint = {"camera": url + "registrar_evento", "video": url + "registrar_video"}
+        self.url_sinal = url + "registrar_sinal"
         # Storage: <id_local do video>/video.mp4 no bucket privado "videos"
         self.url_arquivos = config["url"].rstrip("/") + "/storage/v1/object/videos/"
+        # Storage: <id_local do evento>.jpg no bucket privado "fotos"
+        self.url_fotos = config["url"].rstrip("/") + "/storage/v1/object/fotos/"
+        self.ultimo_quadro = 0.0  # o main marca a hora de cada quadro lido
+        self.avisou_foto = False  # recusa de foto: avisa uma vez so
         self.chave_publica = config["chave_publica"]
         self.cameras = config["cameras"]
         self.chave_video = config.get("chave_video")
@@ -559,6 +574,8 @@ class EnvioPortal:
         self.acordar = threading.Event()
         self.parado = False   # portal recusou: para ate a proxima abertura
         self.fora = False     # ultima tentativa falhou por rede
+        # Fotos: so de camera (o arquivo de video ja tem o video marcado)
+        self.enviar_fotos = bool(config.get("enviar_fotos")) and not self.video and self.ligado
         if self.pendentes:
             print(f"Portal: {len(self.pendentes)} evento(s) na fila da ultima vez")
             self.acordar.set()
@@ -569,14 +586,18 @@ class EnvioPortal:
             print("Portal: sem chave_video no portal.json; o video so grava no CSV")
         elif self.ligado:
             print(f"Portal: enviando os eventos desta fonte ({fonte})")
+            if self.enviar_fotos:
+                print("Portal: as fotos das nao conformidades vao junto")
         else:
             print(f"Portal: a fonte {fonte} nao tem chave no portal.json; so grava no CSV")
         threading.Thread(target=self._rodar, daemon=True).start()
+        if self.ligado and not self.video:
+            threading.Thread(target=self._sinais, daemon=True).start()
 
     def _chave(self, fonte):
         return self.cameras.get(fonte) or self.cameras.get("padrao")
 
-    def enfileirar(self, status, faltando, quando, momento=None, pessoas=()):
+    def enfileirar(self, status, faltando, quando, momento=None, pessoas=(), foto=""):
         if not self.ligado:
             return
         if self.video:
@@ -591,6 +612,8 @@ class EnvioPortal:
                     "status": status, "faltando": sorted(faltando),
                     "pessoas": sorted(pessoas)}
         self._por_na_fila(item)
+        if foto and self.enviar_fotos and status == "NAO_CONFORME":
+            self._por_na_fila({"tipo": "foto", "id_local": item["id_local"], "caminho": foto})
 
     def enfileirar_arquivo(self, caminho):
         """Video marcado (ate 1 min, analisado ate o fim): sobe para o Storage.
@@ -627,7 +650,18 @@ class EnvioPortal:
                 evento = self.pendentes[0]
             # Item sem "tipo" e de antes dos videos: camera
             tipo = evento.get("tipo", "camera")
-            if tipo == "arquivo_video":
+            if tipo == "foto":
+                dados = self._ler_foto(evento["caminho"])
+                if dados is None:
+                    print(f"Portal: foto {evento['caminho']} sumiu do notebook; sai da fila sem enviar")
+                    self._tirar_da_fila()
+                    continue
+                pedido = urllib.request.Request(
+                    self.url_fotos + evento["id_local"] + ".jpg", data=dados,
+                    method="POST", headers={"apikey": self.chave_publica,
+                                            "Content-Type": "image/jpeg", "x-upsert": "false"})
+                limite = 30
+            elif tipo == "arquivo_video":
                 try:
                     with open(evento["caminho"], "rb") as f:
                         dados = f.read()
@@ -669,7 +703,16 @@ class EnvioPortal:
             except urllib.error.HTTPError as erro:
                 # O Storage responde "Duplicate" (409, ou 400 com 409 no corpo)
                 # quando o arquivo ja subiu antes: conta como enviado.
-                if tipo == "arquivo_video" and (erro.code == 409 or b"Duplicate" in erro.read()):
+                if tipo in ("arquivo_video", "foto") and (erro.code == 409 or b"Duplicate" in erro.read()):
+                    self._tirar_da_fila()
+                    continue
+                # Foto recusada (empresa sem fotos ligadas no portal, ou 0009
+                # nao rodada): tira so a foto, sem parar os registros.
+                if tipo == "foto" and 400 <= erro.code < 500:
+                    if not self.avisou_foto:
+                        self.avisou_foto = True
+                        print(f"Portal recusou a foto (HTTP {erro.code}); confira se a empresa "
+                              "ligou as fotos no portal. Os registros continuam")
                     self._tirar_da_fila()
                     continue
                 if 400 <= erro.code < 500:
@@ -686,6 +729,48 @@ class EnvioPortal:
             if self.fora:
                 self.fora = False
                 print(f"Portal: conexao de volta, {restantes} evento(s) ainda na fila")
+
+    def _ler_foto(self, caminho):
+        """Foto do NAO CONFORME reduzida (largura maxima FOTO_LARGURA, JPEG 80),
+        ou None se o arquivo sumiu."""
+        img = ler_imagem(caminho)
+        if img is None:
+            return None
+        altura, largura = img.shape[:2]
+        if largura > self.FOTO_LARGURA:
+            img = cv2.resize(img, (self.FOTO_LARGURA, round(altura * self.FOTO_LARGURA / largura)),
+                             interpolation=cv2.INTER_AREA)
+        ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return jpg.tobytes() if ok else None
+
+    def _sinais(self):
+        """Sinal de vida da camera, fora da fila (sinal velho nao serve). So
+        manda se chegou quadro ha pouco: camera caida aparece "Sem sinal" no
+        portal. Falha de rede: tenta no proximo minuto, sem aviso. Recusa 4xx
+        (0010 nao rodada ou chave errada): avisa uma vez e para so os sinais."""
+        ultimo_envio = 0.0
+        while True:
+            time.sleep(5)
+            agora = time.time()
+            if agora - ultimo_envio < self.SINAL_S or agora - self.ultimo_quadro > self.QUADRO_RECENTE_S:
+                continue
+            chave = self._chave(self.fonte)
+            if chave is None:
+                return
+            ultimo_envio = agora
+            pedido = urllib.request.Request(
+                self.url_sinal, data=json.dumps({"chave": chave}).encode("utf-8"), method="POST",
+                headers={"apikey": self.chave_publica, "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(pedido, timeout=10):
+                    pass
+            except urllib.error.HTTPError as erro:
+                if 400 <= erro.code < 500:
+                    print(f"Portal recusou o sinal da camera (HTTP {erro.code}); rode a "
+                          "0010_sinal.sql no Supabase. Os registros continuam")
+                    return
+            except (urllib.error.URLError, OSError, http.client.HTTPException):
+                pass
 
     def _tirar_da_fila(self):
         with self.trava:
@@ -1156,6 +1241,8 @@ def main():
             cap, tela_cheia = aguardar_fonte(fonte, "SEM_SINAL", titulo, tela_cheia, inferencia)
             continue
 
+        if envio:
+            envio.ultimo_quadro = time.time()  # sinal de vida da camera no portal
         if inferencia:
             inferencia.enviar(frame.copy())
             (deteccoes, pessoas, painel, faltando), fps_ia = inferencia.ultimo()
