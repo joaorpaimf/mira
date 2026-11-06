@@ -496,6 +496,62 @@ class RostosEmThread:
                 self.vistos += [(hora, n) for _, n in resultado if n]
 
 
+# Fotos e videos ficam 7 dias no notebook (LGPD e espaco; pedido de 06/11/2026).
+# O portal apaga os dele no mesmo prazo (mira-portal, rota /api/limpeza).
+DIAS_GUARDAR = 7
+LIMPEZA_S = 6 * 3600  # de quanto em quanto tempo confere de novo
+
+
+def _caminhos_na_fila(pasta):
+    """Arquivos (foto ou video) que ainda esperam subir ao portal."""
+    caminhos = set()
+    try:
+        with open(os.path.join(pasta, "fila_portal.jsonl"), encoding="utf-8") as f:
+            for linha in f:
+                try:
+                    caminho = json.loads(linha).get("caminho")
+                except (ValueError, AttributeError):
+                    continue
+                if caminho:
+                    caminhos.add(os.path.normcase(os.path.abspath(caminho)))
+    except OSError:
+        pass
+    return caminhos
+
+
+def limpar_arquivos_antigos(base="registros"):
+    """Apaga de fotos/ e videos/ (normal e drone) os arquivos com mais de
+    DIAS_GUARDAR dias. Nao toca no que ainda esta na fila do portal, na planilha
+    verificacoes.csv, nas fotos da tecla S (ficam direto em registros/) nem em
+    rostos/. Devolve quantos apagou."""
+    limite = time.time() - DIAS_GUARDAR * 86400
+    apagados = 0
+    for pasta in (base, os.path.join(base, "drone")):
+        na_fila = _caminhos_na_fila(pasta)
+        for sub in ("fotos", "videos"):
+            try:
+                entradas = list(os.scandir(os.path.join(pasta, sub)))
+            except OSError:
+                continue
+            for e in entradas:
+                try:
+                    if (e.is_file() and e.stat().st_mtime < limite
+                            and os.path.normcase(os.path.abspath(e.path)) not in na_fila):
+                        os.remove(e.path)
+                        apagados += 1
+                except OSError:
+                    pass  # arquivo aberto ou ja apagado: tenta na proxima
+    if apagados:
+        print(f"Limpeza: {apagados} foto(s)/video(s) com mais de {DIAS_GUARDAR} dias apagados")
+    return apagados
+
+
+def _limpeza_periodica(base="registros"):
+    while True:
+        limpar_arquivos_antigos(base)
+        time.sleep(LIMPEZA_S)
+
+
 def carregar_portal(caminho="portal.json"):
     """Le o portal.json (ver portal.exemplo.json). Sem o arquivo, None."""
     if not os.path.exists(caminho):
@@ -1191,6 +1247,8 @@ def main():
         sys.exit("Nao consegui abrir a camera/fonte. Tente --camera 1")
 
     pasta = os.path.join("registros", "drone") if args.drone else "registros"
+    # Ao abrir e a cada 6 h: fotos e videos com mais de 7 dias saem do notebook
+    threading.Thread(target=_limpeza_periodica, daemon=True).start()
     # Reconhecimento facial so com alguem em rostos/; no drone (de cima) nao
     rostos = None if args.drone else carregar_rostos()
     rostos = RostosEmThread(rostos) if rostos else None

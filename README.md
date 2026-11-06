@@ -221,6 +221,7 @@ As caixas mostram cada pessoa (verde = OK, vermelho = falta algo) e cada EPI det
 - Uma linha é gravada a cada **mudança** de status confirmado: `data_hora, status, faltando, foto, pessoas`. `pessoas` tem os nomes reconhecidos pelo rosto (seção 5.2), separados por `|`; fica vazio sem reconhecimento. Uma planilha de antes dessa coluna ganha a coluna vazia sozinha na próxima abertura.
 - Só as linhas **NÃO CONFORME** (`NAO_CONFORME`) têm foto.
 - A planilha abre no Excel. Se os acentos aparecerem errados, use Dados → De Texto/CSV → UTF-8.
+- **Fotos e vídeos ficam 7 dias.** Ao abrir e a cada 6 horas, o MIRA apaga de `fotos/` e `videos/` (normal e drone) o que tiver mais de 7 dias, para não guardar o rosto das pessoas sem prazo (LGPD) nem encher o disco. Não apaga o que ainda espera subir ao portal, a planilha, as fotos da tecla **S** nem o cadastro de rostos. O portal apaga as dele no mesmo prazo. O que foi apagado não volta: para guardar uma foto como prova, copie antes para outra pasta.
 
 ### 5.1 Envio ao portal
 
