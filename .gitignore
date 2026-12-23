@@ -4,3 +4,6 @@ registros/
 __pycache__/
 portal.json
 rostos/
+areas.json
+.claude/plans/
+docs/riscos.md
