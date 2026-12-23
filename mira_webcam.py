@@ -99,6 +99,17 @@ ARQUIVO_SIMBOLO = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "marca", "mira-simbolo-barra.png")
 SIMBOLO = cv2.imread(ARQUIVO_SIMBOLO) if os.path.exists(ARQUIVO_SIMBOLO) else None
 
+# Cartao com o QR code do site e o "Aponte a camera do celular" (--qrcode).
+# O texto ja vem na imagem porque o putText nao escreve acento.
+ARQUIVO_QRCODE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "marca", "mira-qrcode.png")
+QRCODE = cv2.imread(ARQUIVO_QRCODE) if os.path.exists(ARQUIVO_QRCODE) else None
+_qrcode_na_escala = {}  # (altura, largura) do quadro -> cartao ja redimensionado
+
+# --girar: camera montada de lado (TV em pe); o quadro e endireitado logo
+# depois da leitura. "direita" = 90 graus no sentido horario
+GIRO = {"direita": cv2.ROTATE_90_CLOCKWISE, "esquerda": cv2.ROTATE_90_COUNTERCLOCKWISE}
+
 # Modo drone: o DJI Fly publica RTMP no MediaMTX, que entrega RTSP aqui
 FONTE_DRONE = "rtsp://127.0.0.1:8554/neo"
 
@@ -154,7 +165,14 @@ def dono_do_epi(classe, caixa_epi, pessoas, com_faixa):
     return melhor
 
 
-def avaliar_frame(deteccoes, exigidos=frozenset({"capacete", "colete"}), frame_inteiro=True):
+def pes_na_area(caixa, area):
+    """Meio da base da caixa (os pes) dentro do poligono da area (em pixels)."""
+    pes = (float((caixa[0] + caixa[2]) / 2), float(caixa[3]))
+    return cv2.pointPolygonTest(area, pes, False) >= 0
+
+
+def avaliar_frame(deteccoes, exigidos=frozenset({"capacete", "colete"}), frame_inteiro=True,
+                  area=None):
     """
     Recebe lista de (classe, conf, caixa) e decide o status do frame.
     exigidos: nomes de EPIS cobrados; os outros nao sao verificados.
@@ -162,33 +180,45 @@ def avaliar_frame(deteccoes, exigidos=frozenset({"capacete", "colete"}), frame_i
     e colete tambem precisam estar na faixa de altura (FAIXA_ALTURA).
     Com frame_inteiro=False (drone), sem nenhuma pessoa detectada o
     resultado e SEM_PESSOA, mesmo com EPIs soltos.
-    Retorna (status, faltando, pessoas)
+    area: poligono em pixels (float32, Nx1x2) ou None. Com area, so conta
+    quem tem os pes dentro dela; os EPIs continuam divididos entre todas as
+    pessoas, para o de quem esta fora nao ir para quem esta dentro.
+    Retorna (status, faltando, pessoas, ocultar)
       status: "OK", "NAO_CONFORME" ou "SEM_PESSOA"
       faltando: set com os nomes dos EPIs exigidos que faltam
-      pessoas: lista de (caixa, ok, faltando) para desenhar
+      pessoas: lista de (caixa, ok, faltando) para desenhar; ok None = fora da area
+      ocultar: indices (em deteccoes) dos EPIs que nao sao de ninguem na area
     """
     pessoas = [d for d in deteccoes if d[0] == PESSOA]
-    epis = [d for d in deteccoes if d[0] != PESSOA]
+    epis = [(i, d) for i, d in enumerate(deteccoes) if d[0] != PESSOA]
+    ocultar = set()
 
     # Na camera de perto (webcam) a pessoa pode ficar tao perto que o
     # modelo nao acha a "pessoa" inteira. Nesse caso, avaliamos
     # o frame todo como se fosse uma pessoa so. No drone (vista aerea,
-    # varias pessoas) isso misturaria EPIs de pessoas diferentes.
+    # varias pessoas) isso misturaria EPIs de pessoas diferentes. Com area
+    # tambem nao: sem a caixa nao da para saber se a pessoa esta dentro.
     if not pessoas:
-        if not epis or not frame_inteiro:
-            return "SEM_PESSOA", set(), []
+        if not epis or not frame_inteiro or area is not None:
+            return "SEM_PESSOA", set(), [], {i for i, _ in epis} if area is not None else set()
         pessoas = [(PESSOA, 1.0, None)]
-        epis_da_pessoa = [{c for c, _, _ in epis}]
+        epis_da_pessoa = [{c for _, (c, _, _) in epis}]
     else:
         epis_da_pessoa = [set() for _ in pessoas]
-        for c, _, b in epis:
+        na_area = [area is None or pes_na_area(caixa, area) for _, _, caixa in pessoas]
+        for i, (c, _, b) in epis:
             dono = dono_do_epi(c, b, pessoas, frame_inteiro)
             if dono is not None:
                 epis_da_pessoa[dono].add(c)
+            if area is not None and (dono is None or not na_area[dono]):
+                ocultar.add(i)
 
     resultado = []
     faltando_geral = set()
-    for (_, _, caixa), tem in zip(pessoas, epis_da_pessoa):
+    for n, ((_, _, caixa), tem) in enumerate(zip(pessoas, epis_da_pessoa)):
+        if caixa is not None and area is not None and not na_area[n]:
+            resultado.append((caixa, None, set()))  # fora da area: nao avalia
+            continue
         faltando = set()
         if "capacete" in exigidos and (CAPACETE not in tem or SEM_CAPACETE in tem):
             faltando.add("capacete")
@@ -204,8 +234,10 @@ def avaliar_frame(deteccoes, exigidos=frozenset({"capacete", "colete"}), frame_i
         resultado.append((caixa, not faltando, faltando))
         faltando_geral |= faltando
 
+    if all(ok is None for _, ok, _ in resultado):
+        return "SEM_PESSOA", set(), resultado, ocultar  # ninguem na area
     status = "OK" if not faltando_geral else "NAO_CONFORME"
-    return status, faltando_geral, resultado
+    return status, faltando_geral, resultado, ocultar
 
 
 def desenhar_caixa(frame, caixa, cor, texto, espessura=2):
@@ -216,6 +248,11 @@ def desenhar_caixa(frame, caixa, cor, texto, espessura=2):
     cv2.rectangle(frame, (x1, y_txt - th - 8), (x1 + tw + 8, y_txt), cor, -1)
     cv2.putText(frame, texto, (x1 + 4, y_txt - 5), cv2.FONT_HERSHEY_SIMPLEX,
                 0.55, BRANCO, 1, cv2.LINE_AA)
+
+
+def barra_de_baixo(h, w):
+    """Altura da barra de status: 40 px, ou 64 px (duas linhas) no quadro em pe."""
+    return 64 if h > w else 40
 
 
 def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verificacao de EPI",
@@ -253,12 +290,32 @@ def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verific
         x_titulo = 40
     cv2.putText(frame, titulo, (x_titulo, 25),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, BRANCO, 2, cv2.LINE_AA)
-    # FPS da tela e FPS do modelo (IA), que pode ser menor
-    cv2.putText(frame, f"{fps:4.1f} FPS | IA {fps_ia:4.1f}", (w - 200, 25),
+    # FPS da tela e FPS do modelo (IA), que pode ser menor. No quadro em pe
+    # (estreito) encosta na direita, senao fica colado no titulo
+    texto_fps = f"{fps:4.1f} FPS | IA {fps_ia:4.1f}"
+    x_fps = w - 200
+    if h > w:
+        (fw, _), _ = cv2.getTextSize(texto_fps, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 1)
+        x_fps = w - fw - 12
+    cv2.putText(frame, texto_fps, (x_fps, 25),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, BRANCO, 1, cv2.LINE_AA)
 
+    if h > w:
+        # Quadro em pe (camera de lado, TV em pe): status e detalhe em duas
+        # linhas; a letra do detalhe diminui ate caber na largura
+        cv2.rectangle(frame, (0, h - barra_de_baixo(h, w)), (w, h), cor, -1)
+        cv2.putText(frame, texto, (12, h - 36), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.8, BRANCO, 2, cv2.LINE_AA)
+        for escala in (0.6, 0.55, 0.5, 0.45):
+            (tw, _), _ = cv2.getTextSize(detalhe, cv2.FONT_HERSHEY_SIMPLEX, escala, 1)
+            if tw <= w - 24:
+                break
+        cv2.putText(frame, detalhe, (12, h - 12), cv2.FONT_HERSHEY_SIMPLEX,
+                    escala, BRANCO, 1, cv2.LINE_AA)
+        return
+
     # Barra inferior com o status e o detalhe na mesma linha
-    cv2.rectangle(frame, (0, h - 40), (w, h), cor, -1)
+    cv2.rectangle(frame, (0, h - barra_de_baixo(h, w)), (w, h), cor, -1)
     cv2.putText(frame, texto, (12, h - 13), cv2.FONT_HERSHEY_SIMPLEX,
                 0.8, BRANCO, 2, cv2.LINE_AA)
     (tw, _), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)
@@ -266,9 +323,66 @@ def desenhar_painel(frame, status, faltando, fps, fps_ia, titulo="MIRA | Verific
                 0.6, BRANCO, 1, cv2.LINE_AA)
 
 
+def colar_qrcode(frame):
+    """Cola o cartao do QR code no canto superior esquerdo, abaixo da barra de
+    cima, com ~22% da altura do quadro. No quadro em pe, 25% da largura
+    (pela altura cobriria mais da metade da imagem)."""
+    h, w = frame.shape[:2]
+    cartao = _qrcode_na_escala.get((h, w))
+    if cartao is None:
+        if h > w:
+            cw = int(w * 0.25)
+            ch = int(QRCODE.shape[0] * cw / QRCODE.shape[1])
+        else:
+            ch = int(h * 0.22)
+            cw = int(QRCODE.shape[1] * ch / QRCODE.shape[0])
+        cartao = _qrcode_na_escala[(h, w)] = cv2.resize(QRCODE, (cw, ch), interpolation=cv2.INTER_AREA)
+    ch, cw = cartao.shape[:2]
+    y, x = 36 + 8, 8  # logo abaixo da barra de cima (36 px)
+    if y + ch > h - barra_de_baixo(h, w) or x + cw > w:
+        return  # quadro pequeno demais para o cartao
+    frame[y:y + ch, x:x + cw] = cartao
+
+
+def desenhar_area(frame, area):
+    """Contorno da area de verificacao (pontos em fracao da imagem)."""
+    if not area:
+        return
+    h, w = frame.shape[:2]
+    pts = np.array([[x * w, y * h] for x, y in area], np.int32)
+    cv2.polylines(frame, [pts], True, BRANCO, 2, cv2.LINE_AA)
+    # Nome da area em cima do canto mais alto
+    x, y = pts[pts[:, 1].argmin()]
+    texto = "AREA DE VERIFICACAO"
+    (tw, th), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+    x = int(min(max(x, 0), w - tw - 8))
+    y = int(max(y, 36 + th + 8))
+    cv2.rectangle(frame, (x, y - th - 8), (x + tw + 8, y), AZUL_PROFUNDO, -1)
+    cv2.putText(frame, texto, (x + 4, y - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, BRANCO, 1, cv2.LINE_AA)
+
+
+def desenhar_marcacao(frame, pontos):
+    """Modo de marcar a area (tecla A): instrucao e cantos ja clicados."""
+    h, w = frame.shape[:2]
+    texto = "Clique nos cantos da area | Enter conclui | Esc cancela"
+    cv2.rectangle(frame, (0, 36), (w, 66), AZUL_PROFUNDO, -1)
+    cv2.putText(frame, texto, (12, 57), cv2.FONT_HERSHEY_SIMPLEX, 0.6, BRANCO, 1, cv2.LINE_AA)
+    pts = np.array([[x * w, y * h] for x, y in pontos], np.int32)
+    if len(pts) > 1:
+        cv2.polylines(frame, [pts], False, AMARELO, 2, cv2.LINE_AA)
+    for p in pts:
+        cv2.circle(frame, (int(p[0]), int(p[1])), 5, AMARELO, -1, cv2.LINE_AA)
+
+
+# Escala e deslocamento da ultima imagem mostrada (encaixar_na_tela), para
+# levar o clique do mouse na tela de volta ao quadro da camera
+ENCAIXE = {"escala": 1.0, "x": 0, "y": 0}
+
+
 def encaixar_na_tela(frame, largura, altura):
     """Aumenta o frame para o tamanho da tela sem distorcer (faixas pretas nas sobras)."""
     if largura <= 0 or altura <= 0:
+        ENCAIXE.update(escala=1.0, x=0, y=0)
         return frame
     h, w = frame.shape[:2]
     escala = min(largura / w, altura / h)
@@ -276,7 +390,36 @@ def encaixar_na_tela(frame, largura, altura):
     tela = np.zeros((altura, largura, 3), dtype=frame.dtype)
     x, y = (largura - nw) // 2, (altura - nh) // 2
     tela[y:y + nh, x:x + nw] = cv2.resize(frame, (nw, nh))
+    ENCAIXE.update(escala=escala, x=x, y=y)
     return tela
+
+
+ARQUIVO_AREAS = "areas.json"  # {fonte: [[x, y], ...]}, pontos em fracao da imagem
+
+
+def carregar_area(fonte):
+    """Area salva para esta fonte (lista de pontos) ou None."""
+    try:
+        with open(ARQUIVO_AREAS, encoding="utf-8") as f:
+            area = json.load(f).get(str(fonte))
+    except (OSError, ValueError):
+        return None
+    return area if area and len(area) >= 3 else None
+
+
+def salvar_area(fonte, area):
+    """Grava (ou apaga, com area None) a area desta fonte no areas.json."""
+    try:
+        with open(ARQUIVO_AREAS, encoding="utf-8") as f:
+            areas = json.load(f)
+    except (OSError, ValueError):
+        areas = {}
+    if area:
+        areas[str(fonte)] = [[round(x, 4), round(y, 4)] for x, y in area]
+    else:
+        areas.pop(str(fonte), None)
+    with open(ARQUIVO_AREAS, "w", encoding="utf-8") as f:
+        json.dump(areas, f, ensure_ascii=False, indent=2)
 
 
 class Registro:
@@ -861,8 +1004,10 @@ class EnvioPortal:
 LIMITE_VIDEO_S = 60  # video marcado so vai para o portal ate 1 minuto
 
 
-def abrir_gravador(cap, caminho):
-    """VideoWriter do video marcado, com o FPS e o tamanho do original.
+def abrir_gravador(cap, caminho, girado=False):
+    """VideoWriter do video marcado, com o FPS e o tamanho do original
+    (largura e altura trocadas com --girar; com o tamanho errado o VideoWriter
+    descarta os quadros sem avisar).
     H.264 (avc1) toca no navegador; se nao abrir neste computador, mp4v.
     None se o video passar de LIMITE_VIDEO_S ou a duracao for desconhecida."""
     fps_video = cap.get(cv2.CAP_PROP_FPS)
@@ -872,6 +1017,8 @@ def abrir_gravador(cap, caminho):
               "so os registros vao para o portal")
         return None
     tamanho = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    if girado:
+        tamanho = tamanho[::-1]
     os.makedirs(os.path.dirname(caminho), exist_ok=True)
     for codigo in ("avc1", "mp4v"):
         gravador = cv2.VideoWriter(caminho, cv2.VideoWriter_fourcc(*codigo), fps_video, tamanho)
@@ -919,13 +1066,14 @@ def abrir_fonte(fonte):
     return cap
 
 
-def aguardar_fonte(fonte, status, titulo, tela_cheia, inferencia):
+def aguardar_fonte(fonte, status, titulo, tela_cheia, inferencia, em_pe=False):
     """
     Tela de espera quando nao ha video (camera caiu ou drone ainda sem
     transmitir). Tenta abrir a fonte a cada 3 s; Q sai e F alterna tela cheia.
+    em_pe: camera de lado (--girar), a tela de espera tambem fica em pe.
     Retorna (cap, tela_cheia); cap e None se apertou Q.
     """
-    preto = np.zeros((480, 848, 3), np.uint8)
+    preto = np.zeros((848, 480, 3) if em_pe else (480, 848, 3), np.uint8)
     proxima = time.time() + 3
     while True:
         tela = preto.copy()
@@ -1013,6 +1161,16 @@ class Verificador:
         self.horas = deque(maxlen=janela)
         self.status_confirmado = "SEM_PESSOA"
         self.faltando_confirmado = set()
+        # Area de verificacao (pontos em fracao da imagem) ou None; o main troca
+        # por trocar_area()
+        self.area = None
+        self.zerar_pendente = False
+
+    def trocar_area(self, area):
+        """Chamado pelo main. O historico e zerado no proximo processar(), na
+        thread de inferencia, para nao mexer nele no meio de uma inferencia."""
+        self.area = area
+        self.zerar_pendente = True
 
     def zerar(self):
         """Esquece os frames anteriores (usado ao reconectar a camera)."""
@@ -1030,6 +1188,9 @@ class Verificador:
 
     def processar(self, frame):
         """Retorna (deteccoes, pessoas, painel, faltando_confirmado)."""
+        if self.zerar_pendente:  # area trocada: o status de antes nao vale
+            self.zerar_pendente = False
+            self.zerar()
         deteccoes = self.detectar(self.modelo, frame)
         if self.modelo_maos is not None:
             deteccoes += self.detectar(self.modelo_maos, frame, DESLOCAMENTO_MAOS)
@@ -1038,13 +1199,22 @@ class Verificador:
         deteccoes = [d for d in deteccoes if d[0] in self.classes and
                      (d[0] not in (CAPACETE, COLETE) or d[1] >= self.conf_epi)]
 
-        status, faltando, pessoas = avaliar_frame(deteccoes, self.exigidos, self.frame_inteiro)
-        # Rosto so de quem esta sem EPI, na thread de rostos (sem esperar);
-        # cada pessoa ganha o nome do ultimo resultado dela (ou None)
+        area = self.area  # le uma vez: o main pode trocar no meio
+        area_px = None
+        if area:
+            h, w = frame.shape[:2]
+            area_px = np.array([[x * w, y * h] for x, y in area], np.float32).reshape(-1, 1, 2)
+        status, faltando, pessoas, ocultar = avaliar_frame(deteccoes, self.exigidos,
+                                                           self.frame_inteiro, area_px)
+        # EPIs de quem esta fora da area nao sao desenhados
+        deteccoes = [d for i, d in enumerate(deteccoes) if i not in ocultar]
+        # Rosto so de quem esta na area e sem EPI (ok False; None = fora), na
+        # thread de rostos (sem esperar); cada pessoa ganha o nome do ultimo
+        # resultado dela (ou None)
         if self.rostos and status == "NAO_CONFORME":
-            self.rostos.enviar(frame, [caixa for caixa, ok, _ in pessoas if not ok])
+            self.rostos.enviar(frame, [caixa for caixa, ok, _ in pessoas if ok is False])
         pessoas = [(caixa, ok, falt,
-                    self.rostos.nome_da_caixa(caixa) if self.rostos and not ok else None)
+                    self.rostos.nome_da_caixa(caixa) if self.rostos and ok is False else None)
                    for caixa, ok, falt in pessoas]
         self.horas.append(time.time())
         historico = self.historico
@@ -1175,12 +1345,17 @@ class InferenciaEmThread:
             t_ant = agora
 
 
-def desenhar_deteccoes(frame, deteccoes, pessoas):
+def desenhar_deteccoes(frame, deteccoes, pessoas, porcentagem=True):
+    # porcentagem=False (--sem-porcentagem): so o nome do EPI, sem a certeza
+    # do modelo; a confianca continua valendo na avaliacao
     for c, p, b in deteccoes:
         if c not in (PESSOA, ROSTO):
-            desenhar_caixa(frame, b, COR_CLASSE[c], f"{NOME_TELA[c]} {p:.0%}")
+            texto = f"{NOME_TELA[c]} {p:.0%}" if porcentagem else NOME_TELA[c]
+            desenhar_caixa(frame, b, COR_CLASSE[c], texto)
     for caixa, ok_p, falt, nome in pessoas:
-        if caixa is not None:
+        if caixa is not None and ok_p is None:
+            desenhar_caixa(frame, caixa, CINZA, "pessoa", 1)  # fora da area
+        elif caixa is not None:
             cor = VERDE if ok_p else VERMELHO
             txt = "OK" if ok_p else "falta: " + ", ".join(sorted(falt))
             if nome:
@@ -1209,7 +1384,18 @@ def main():
                     help="tamanho da imagem no modelo (menor = mais rapido)")
     ap.add_argument("--janela", type=int, default=45,
                     help="frames usados para confirmar o status (evita piscar; 45 = 1,5 s a 30 FPS)")
+    ap.add_argument("--qrcode", action="store_true",
+                    help="mostra o QR code do site no canto do video (so na tela)")
+    ap.add_argument("--sem-porcentagem", action="store_true",
+                    help="tira a porcentagem da IA das caixas dos EPIs")
+    ap.add_argument("--girar", choices=list(GIRO), default=None,
+                    help="camera de lado (TV em pe): gira a imagem 90 graus para a direita "
+                         "(horario) ou para a esquerda")
     args = ap.parse_args()
+    if args.girar and args.drone:
+        ap.error("--girar nao vale para o drone")
+    if args.qrcode and QRCODE is None:
+        print("Sem marca/mira-qrcode.png: o video abre sem o QR code")
 
     if args.epis is None:
         # Sem --epis, como antes: cada modelo extra passado liga os EPIs dele
@@ -1272,7 +1458,7 @@ def main():
     gravador, video_marcado, chegou_ao_fim = None, None, False
     if envio and envio.video and envio.ligado:
         video_marcado = os.path.join(pasta, "videos", envio.video["id_local"] + ".mp4")
-        gravador = abrir_gravador(cap, video_marcado)
+        gravador = abrir_gravador(cap, video_marcado, girado=bool(args.girar))
     # Arquivo de video roda frame a frame (senao a leitura dispara e pula
     # quase todos os frames). Webcam e RTSP usam a thread de inferencia.
     inferencia = None if os.path.isfile(fonte) else InferenciaEmThread(verificador)
@@ -1282,6 +1468,27 @@ def main():
     cv2.namedWindow(TITULO, cv2.WINDOW_NORMAL)
     cv2.setWindowProperty(TITULO, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
     tela_cheia = True
+
+    # Area de verificacao (tecla A + cliques). No drone nao: a camera se move
+    marcacao = {"ligada": False, "pontos": [], "tamanho": (1, 1)}
+    # Com a camera de lado a area e outra (fracao da imagem girada): fica
+    # separada da area da mesma camera sem girar
+    chave_area = f"{fonte} girada para a {args.girar}" if args.girar else fonte
+    if not args.drone:
+        verificador.trocar_area(carregar_area(chave_area))
+        if verificador.area:
+            print("Area de verificacao carregada do areas.json (A para marcar de novo)")
+
+        def clique(evento, x, y, _flags, _param):
+            if evento != cv2.EVENT_LBUTTONDOWN or not marcacao["ligada"]:
+                return
+            w, h = marcacao["tamanho"]
+            fx = (x - ENCAIXE["x"]) / ENCAIXE["escala"] / w
+            fy = (y - ENCAIXE["y"]) / ENCAIXE["escala"] / h
+            if 0 <= fx <= 1 and 0 <= fy <= 1:  # clique nas faixas pretas nao conta
+                marcacao["pontos"].append((fx, fy))
+
+        cv2.setMouseCallback(TITULO, clique)
 
     print("MIRA rodando. Q para sair, S para salvar foto, F tela cheia.")
     if not cap.isOpened():
@@ -1296,8 +1503,13 @@ def main():
             # Webcam/RTSP caiu: mostra SEM SINAL e reconecta em vez de fechar
             cap.release()
             print(f"[{datetime.now():%H:%M:%S}] Sem sinal, reconectando...")
-            cap, tela_cheia = aguardar_fonte(fonte, "SEM_SINAL", titulo, tela_cheia, inferencia)
+            cap, tela_cheia = aguardar_fonte(fonte, "SEM_SINAL", titulo, tela_cheia, inferencia,
+                                             em_pe=bool(args.girar))
             continue
+        if args.girar:
+            # Antes de tudo: o modelo, as fotos, a gravacao e o clique da
+            # area ja usam o quadro em pe
+            frame = cv2.rotate(frame, GIRO[args.girar])
 
         if envio:
             envio.ultimo_quadro = time.time()  # sinal de vida da camera no portal
@@ -1309,7 +1521,9 @@ def main():
             verificador.registro.momento = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
             deteccoes, pessoas, painel, faltando = verificador.processar(frame)
 
-        desenhar_deteccoes(frame, deteccoes, pessoas)
+        desenhar_deteccoes(frame, deteccoes, pessoas, porcentagem=not args.sem_porcentagem)
+        if not marcacao["ligada"]:
+            desenhar_area(frame, verificador.area)
 
         agora = time.time()
         fps = 0.9 * fps + 0.1 * (1 / max(agora - t_ant, 1e-6))
@@ -1318,13 +1532,37 @@ def main():
                         [p[3] for p in pessoas if p[0] is None and p[3]])
         if gravador:
             gravador.write(frame)
+        # QR code so na tela: o video marcado e as fotos saem sem ele
+        tela = frame
+        if args.qrcode and QRCODE is not None:
+            tela = frame.copy()
+            colar_qrcode(tela)
+        if marcacao["ligada"]:
+            # Instrucao e cantos so na tela (o video marcado sai sem eles)
+            tela = tela.copy() if tela is frame else tela
+            marcacao["tamanho"] = (frame.shape[1], frame.shape[0])
+            desenhar_marcacao(tela, marcacao["pontos"])
 
         try:
             _, _, largura, altura = cv2.getWindowImageRect(TITULO)
         except cv2.error:
             largura = altura = 0  # janela fechada no X; o imshow recria
-        cv2.imshow(TITULO, encaixar_na_tela(frame, largura, altura))
+        cv2.imshow(TITULO, encaixar_na_tela(tela, largura, altura))
         tecla = cv2.waitKey(1) & 0xFF
+        if marcacao["ligada"]:
+            if tecla == 13:  # Enter: conclui (com menos de 3 cantos, apaga a area)
+                area = marcacao["pontos"] if len(marcacao["pontos"]) >= 3 else None
+                verificador.trocar_area(area)
+                salvar_area(chave_area, area)
+                marcacao["ligada"] = False
+                print("Area de verificacao salva" if area else
+                      "Area de verificacao apagada: vale a imagem inteira")
+            elif tecla == 27:  # Esc: cancela e mantem a area anterior
+                marcacao["ligada"] = False
+            continue
+        if tecla == ord("a") and not args.drone:
+            marcacao["ligada"], marcacao["pontos"] = True, []
+            continue
         if tecla == ord("q"):
             break
         if tecla == ord("s"):

@@ -4,6 +4,8 @@ O MIRA (Modelo de Inspeção e Resposta Autônoma) olha uma câmera, detecta pes
 
 A verificação roda **localmente no notebook**, sem internet: a internet só é necessária para instalar, para retreinar o modelo e, se configurado, para mandar os eventos ao portal do cliente ([5.1](#51-envio-ao-portal)). Sem internet, os eventos esperam numa fila e sobem quando a conexão volta.
 
+> **Atenção, uso comercial:** o modelo de luvas e óculos (`mira_maos.pt`) foi treinado com o dataset SH17, de licença CC BY-NC-SA 4.0, e **só pode ser usado para fins não comerciais**. A licença AGPL-3.0 deste repositório não muda essa restrição. Detalhes na [seção 10](#10-limitações-e-licenças).
+
 Fontes de vídeo aceitas:
 
 | Fonte | Comando |
@@ -52,13 +54,13 @@ mira/
 ├── marca/
 │   ├── mira-logo.png              # logo da janela de abertura
 │   ├── mira.ico                   # ícone da janela e do atalho
+│   ├── mira-qrcode.png            # QR code do site, mostrado no vídeo com --qrcode
 │   └── mira-simbolo-barra.png     # símbolo na barra de cima do vídeo
 ├── docs/
 │   ├── drone-neo.md               # detalhes do caminho por RTMP (drone com controle)
 │   ├── escopo-mvp.md              # escopo e decisões do MVP
 │   ├── arquitetura.png            # diagrama
 │   └── arquitetura.excalidraw     # fonte editável do diagrama (excalidraw.com)
-├── .claude/plans/                 # planos de mudanças já feitas (histórico)
 ├── CLAUDE.md                      # instruções para o Claude Code neste projeto
 └── LICENSE
 ```
@@ -151,7 +153,8 @@ Dê **dois cliques no `MIRA (clique aqui).bat`**, na pasta do projeto. Abre a ja
    - **Câmera de rede:** o endereço `rtsp://usuario:senha@IP:554/...` da câmera.
    - **Drone pelo celular (OBS), câmera nº:** o número da câmera virtual do OBS (seção 6.1).
    - **Drone por RTMP:** o servidor de vídeo precisa estar ligado antes (seção 6.2).
-3. Clique em **Iniciar**. O vídeo abre em tela cheia, com as teclas de sempre (Q fecha, F sai da tela cheia). Enquanto ele está aberto, a janela mostra o que o MIRA está fazendo. Na primeira vez com um EPI novo, a preparação do modelo leva até 1 min.
+3. **No vídeo:** marque **Mostrar QR code do site** para o vídeo mostrar, no canto de cima à esquerda, o QR code do miraepi.com.br com "Aponte a câmera do celular". Ele aparece só na tela: o vídeo marcado e as fotos saem sem ele. Vem desmarcado. **Mostrar a porcentagem da IA** vem marcada; desmarque para as caixas dos EPIs mostrarem só o nome ("CAPACETE", sem o "87%"). Marque **Câmera de lado (TV em pé)** e o lado para girar quando a câmera estiver montada de lado para uma TV em pé (veja [TV em pé](#tv-em-pé)); não vale para o drone.
+4. Clique em **Iniciar**. O vídeo abre em tela cheia, com as teclas de sempre (Q fecha, F sai da tela cheia). Enquanto ele está aberto, a janela mostra o que o MIRA está fazendo. Na primeira vez com um EPI novo, a preparação do modelo leva até 1 min.
 
 Se der algum problema (câmera que não abre, por exemplo), a janela mostra a mensagem de erro. Ela abre uma câmera por vez; para várias ao mesmo tempo, use a linha de comando, um PowerShell por câmera.
 
@@ -181,6 +184,9 @@ Sempre a partir da pasta do projeto (`cd C:\mira`):
 | `--conf-epi 0.6` | `0.5` | Confiança mínima só de capacete e colete. Mais alto = menos verde falso (camisa branca vista como colete), mas um EPI de verdade mal enquadrado pode virar NÃO CONFORME. |
 | `--imgsz 416` | `480` | Tamanho da imagem no modelo. Menor = mais rápido e menos preciso. |
 | `--janela 45` | `45` | Quantos quadros precisam concordar antes de mudar o status (45 ≈ 1,5 s). |
+| `--qrcode` | desligado | Mostra no canto do vídeo o QR code do site (`marca/mira-qrcode.png`). Só na tela; o vídeo marcado e as fotos saem sem ele. |
+| `--sem-porcentagem` | desligado | Tira a porcentagem da IA das caixas dos EPIs ("CAPACETE" em vez de "CAPACETE 87%"), na tela, no vídeo marcado e na foto da tecla S. A verificação não muda. |
+| `--girar direita` | desligado | Câmera montada de lado, para TV em pé: gira a imagem 90° para a `direita` (sentido horário) ou para a `esquerda`. Não vale com `--drone`. Veja [TV em pé](#tv-em-pé). |
 | `--modelo X.pt` | `mira_ppe.pt` | Arquivo do modelo de capacete, colete e pessoa (carrega sempre). |
 | `--modelo-maos X.pt` | | Sem `--epis`: também verifica luvas e óculos. Com `--epis`: só diz qual arquivo usar (padrão `mira_maos.pt`). |
 | `--modelo-cinturao X.pt` | | Sem `--epis`: também verifica o cinturão. Com `--epis`: só diz qual arquivo usar (padrão `mira_cinturao.pt`). Use o cinturão só em câmeras que filmam trabalho em altura (seção 8.4). |
@@ -193,6 +199,30 @@ Sempre a partir da pasta do projeto (`cd C:\mira`):
 | **Q** | Sair |
 | **F** | Liga e desliga a tela cheia (abre em tela cheia) |
 | **S** | Salva uma foto do momento em `registros/` |
+| **A** | Marca a área de verificação (abaixo). Não funciona no modo drone. |
+
+### Área de verificação
+
+Para cobrar EPI só de quem está num lugar da imagem: a parte da obra numa câmera que também pega a rua, ou o quadrado de fita no chão de um estande.
+
+1. Com o vídeo aberto, aperte **A**. Aparece "Clique nos cantos da area".
+2. Clique em cada canto do lugar, na ordem, contornando ele. Pode ser quantos cantos quiser: um quadrado no chão visto do alto vira um trapézio na imagem.
+3. Aperte **Enter**. O contorno fica desenhado na tela com "AREA DE VERIFICACAO".
+
+Só conta quem tem **os pés** dentro da área. Quem está fora aparece numa caixa cinza fina, "pessoa", sem vermelho, sem registro e sem reconhecimento de rosto, e os EPIs dessa pessoa não são desenhados. Ninguém dentro = **AGUARDANDO**. Marque a área um pouco maior que o lugar, porque quem tem os pés escondidos (atrás de um balcão) é medido pela base da caixa.
+
+A área fica salva no `areas.json` (fora do git), uma por câmera, e volta na próxima vez. **A** e **Enter** sem clicar em nada apaga a área (volta a valer a imagem inteira); **Esc** cancela e mantém a anterior. Durante a marcação as outras teclas não funcionam.
+
+### TV em pé
+
+Para mostrar o MIRA numa TV em pé (num estande, por exemplo), com o vídeo ocupando a TV inteira e a pessoa aparecendo da cabeça aos pés:
+
+1. **Câmera de lado:** monte a webcam deitada de lado (90°), firme e reta.
+2. **TV em pé no Windows:** com a TV ligada no HDMI, abra **Configurações** → **Sistema** → **Tela**, clique no número da TV e, em **Orientação da tela**, escolha **Retrato** (se a imagem ficar de cabeça para baixo na TV, **Retrato (invertido)**).
+3. **TV como tela principal:** o vídeo abre em tela cheia na tela principal. Na mesma tela de configurações, marque **Tornar esta minha tela principal** na TV, ou escolha **Mostrar apenas em 2** para usar só a TV.
+4. **No MIRA:** na janela de abertura, marque **Câmera de lado (TV em pé)** (ou use `--girar` na linha de comando). Se a cabeça das pessoas aparece **à esquerda** com a câmera de lado, escolha **girar para a direita**; se aparece **à direita**, **para a esquerda**. Se a imagem abrir de cabeça para baixo, feche e escolha o outro lado.
+
+Com a imagem em pé, a faixa de baixo fica em duas linhas (o status em cima e o que falta embaixo) e o QR code ocupa 40% da largura. As fotos de NÃO CONFORME saem em pé. A área de verificação da câmera de lado fica salva separada da área da mesma câmera sem girar: depois de girar pela primeira vez, marque a área de novo com **A**. Não vale para o drone.
 
 ### O que aparece na tela
 
@@ -207,7 +237,7 @@ Sempre a partir da pasta do projeto (`cd C:\mira`):
 
 No canto de cima, `FPS | IA` mostra os quadros por segundo da tela e quantos quadros por segundo o modelo analisa.
 
-As caixas mostram cada pessoa (verde = OK, vermelho = falta algo) e cada EPI detectado.
+As caixas mostram cada pessoa (verde = OK, vermelho = falta algo, cinza fina = fora da área de verificação) e cada EPI detectado.
 
 ---
 
@@ -266,7 +296,7 @@ Como funciona:
 - Um registro só sai quando o status ou o EPI faltando mudam. Se uma pessoa sai sem capacete e outra entra também sem capacete, o registro fica com o nome da primeira.
 - Rosto pequeno, de lado ou de cima (câmera alta e longe) pode não ser reconhecido.
 
-Privacidade: as fotos e as assinaturas dos rostos ficam só no notebook. A pasta `rostos/` fica fora do git (`.gitignore`). Para o portal vai só o nome. Rosto é dado pessoal sensível pela LGPD: veja o item em [docs/riscos.md](docs/riscos.md) antes de cadastrar funcionários de um cliente.
+Privacidade: as fotos e as assinaturas dos rostos ficam só no notebook. A pasta `rostos/` fica fora do git (`.gitignore`). Para o portal vai só o nome. Rosto é dado pessoal sensível pela LGPD: antes de cadastrar funcionários de um cliente, é preciso ter base legal e avisar os funcionários.
 
 ---
 
@@ -580,7 +610,7 @@ Detalhes em [docs/drone-neo.md](docs/drone-neo.md).
 - O cinturão só é verificado com `--modelo-cinturao mira_cinturao.pt`, e só deve ser ligado em câmeras de trabalho em altura (seção 8.4). mAP50-95 no teste: cinturão 0,50, sem cinturão 0,58 (medido em só 8 caixas). No teste ele achou só 3 de cada 4 cinturões (recall 0,75).
 - **YOLO26 / Ultralytics: AGPL-3.0.** Serve para testes e demonstração; uso comercial precisa de licença da Ultralytics.
 - **Dataset Construction Site Safety** (Roboflow): CC BY 4.0.
-- **Dataset SH17** (Kaggle): **CC BY-NC-SA 4.0, uso não comercial**.
+- **Dataset SH17** (Kaggle): **CC BY-NC-SA 4.0, uso não comercial**. A restrição vale também para o `mira_maos.pt` (luvas e óculos), treinado com ele: a AGPL-3.0 do repositório não libera o uso comercial desse modelo.
 - **Dataset harness** ([DikshasRoom, Roboflow Universe](https://universe.roboflow.com/dikshasroom/harness-iesi6)): CC BY 4.0. Uso comercial permitido, com crédito ao autor.
 - **Modelos de rosto** (`modelos_rosto/`, do [OpenCV Zoo](https://github.com/opencv/opencv_zoo)): YuNet (`yunet.onnx`, MIT) e SFace (`sface.onnx`, Apache 2.0). Uso comercial permitido.
 - scrcpy (Apache 2.0), OBS Studio (GPL-2.0) e MediaMTX (MIT) são programas externos, instalados à parte.

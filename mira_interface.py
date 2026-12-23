@@ -139,6 +139,39 @@ class Janela:
                         value="drone_rtmp").grid(row=linha, column=0, columnspan=3, sticky="w")
         linha += 1
 
+        # No video
+        ttk.Label(q, text="No vídeo", font=NEGRITO).grid(row=linha, column=0, columnspan=3, sticky="w", pady=(16, 0))
+        linha += 1
+        self.qrcode = tk.BooleanVar(value=False)
+        caixa = ttk.Checkbutton(q, text="Mostrar QR code do site", variable=self.qrcode)
+        caixa.grid(row=linha, column=0, sticky="w")
+        lembrete = "Aponte a câmera do celular"
+        # Sem o cartao, a opcao nao pode ser escolhida
+        if not os.path.exists(os.path.join(MARCA, "mira-qrcode.png")):
+            caixa.state(["disabled"])
+            lembrete = "(falta marca/mira-qrcode.png)"
+        ttk.Label(q, text=lembrete, style="Apoio.TLabel").grid(row=linha, column=1, columnspan=2, sticky="w")
+        linha += 1
+        # Desmarcada, as caixas dos EPIs mostram so o nome (--sem-porcentagem)
+        self.porcentagem = tk.BooleanVar(value=True)
+        ttk.Checkbutton(q, text="Mostrar a porcentagem da IA", variable=self.porcentagem).grid(
+            row=linha, column=0, sticky="w")
+        ttk.Label(q, text="Certeza da IA ao lado do nome", style="Apoio.TLabel").grid(
+            row=linha, column=1, columnspan=2, sticky="w")
+        linha += 1
+        # Camera montada de lado com a TV em pe: o MIRA endireita a imagem (--girar)
+        self.de_lado = tk.BooleanVar(value=False)
+        self.girar = tk.StringVar(value="direita")
+        ttk.Checkbutton(q, text="Câmera de lado (TV em pé)", variable=self.de_lado).grid(
+            row=linha, column=0, sticky="w")
+        lados = ttk.Frame(q)
+        lados.grid(row=linha, column=1, columnspan=2, sticky="w")
+        ttk.Radiobutton(lados, text="girar para a direita", variable=self.girar,
+                        value="direita").grid(row=0, column=0, sticky="w")
+        ttk.Radiobutton(lados, text="para a esquerda", variable=self.girar,
+                        value="esquerda").grid(row=0, column=1, sticky="w", padx=(12, 0))
+        linha += 1
+
         # Iniciar e status
         self.botao = ttk.Button(q, text="Iniciar", style="Iniciar.TButton", command=self.iniciar)
         self.botao.grid(row=linha, column=0, columnspan=3, pady=(20, 4))
@@ -150,7 +183,7 @@ class Janela:
         ttk.Label(q, textvariable=self.status, style="Apoio.TLabel", wraplength=560).grid(
             row=linha, column=0, columnspan=3)
         linha += 1
-        ttk.Label(q, text="No vídeo:  Q fecha   |   F tela cheia   |   S salva foto",
+        ttk.Label(q, text="No vídeo:  Q fecha   |   F tela cheia   |   S salva foto   |   A marca a área",
                   style="Apoio.TLabel").grid(row=linha, column=0, columnspan=3, pady=(8, 0))
 
     def procurar(self):
@@ -191,6 +224,15 @@ class Janela:
             cmd += ["--fonte", endereco]
         else:
             cmd += ["--drone"]
+        if self.qrcode.get():
+            cmd += ["--qrcode"]
+        if not self.porcentagem.get():
+            cmd += ["--sem-porcentagem"]
+        if self.de_lado.get():
+            if fonte.startswith("drone"):
+                self.avisar("A câmera de lado não vale para o drone.")
+                return None
+            cmd += ["--girar", self.girar.get()]
         return cmd
 
     def iniciar(self):
